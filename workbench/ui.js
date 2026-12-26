@@ -157,6 +157,9 @@ function remove() {
 }
 function reset() {
   snapshots = {};
+  parsedOptions = [];
+  clearComparison();
+  $('verdict').textContent = '';
   selected = current = pending = 0;
   paused = false;
   edits = {};
@@ -216,6 +219,70 @@ function routeEvent(e, explain) {
   }
   return false;
 }
+function expandOptions(open) {
+  $('allOptions').hidden = !open;
+  $('toggleOptions').setAttribute('aria-expanded', String(open));
+  $('toggleOptions').textContent = open ? '收起选项' : '全部选项';
+}
+$('toggleOptions').onclick = () => expandOptions($('allOptions').hidden);
+
+function clearComparison() {
+  $('comparison').hidden = true;
+  expandOptions(false);
+  $('chosen').replaceChildren();
+  $('allOptions').replaceChildren();
+  $('inference').textContent = '';
+}
+
+function choiceRow(option, selected) {
+  const row = el('div', '');
+  row.className = 'choice-row' + (selected ? ' is-picked' : '');
+  const arrow = el('span', '→');
+  arrow.setAttribute('aria-hidden', 'true');
+  row.append(el('b', option.letter), arrow, el('span', option.text));
+  return row;
+}
+
+function showComparison(result) {
+  clearComparison();
+  if (result.status !== 'done' || !result.pick) return;
+  const options = result.displayOptions || parsedOptions;
+  const byLetter = new Map(options.map((o) => [o.letter, o]));
+  const chosen = [...result.pick].map((letter) => byLetter.get(letter));
+  if (byLetter.size !== options.length || chosen.includes(undefined) || new Set(chosen).size !== chosen.length) {
+    return;
+  }
+  for (const opt of chosen) $('chosen').append(choiceRow(opt, true));
+  for (const opt of options) $('allOptions').append(choiceRow(opt, chosen.includes(opt)));
+
+  // Use only existing answer fields. Never guess the conclusion from the last
+  // sentence, which may be rejecting a distractor. Manual edits supersede step 6.
+  const manual = result.route === '人工修订';
+  const stepSix = manual ? '' : snapshots[6]?.fields.proof?.trim();
+  const parts = result.value ? [result.value] : [];
+  if (stepSix && stepSix !== result.proof.trim() && stepSix !== result.value) parts.push(stepSix);
+  $('inference').textContent = parts.join('\n');
+  $('inferenceLabel').textContent = manual && !parts.length ? '修订说明' : '推论结果';
+  $('inferenceRow').hidden = !parts.length && !result.proof;
+  $('verdict').hidden = true;
+  $('comparison').hidden = false;
+}
+
+function copyAnswer() {
+  if ($('comparison').hidden)
+    return ($('verdict').hidden ? '' : $('verdict').textContent + '\n') + $('proof').textContent;
+  const lines = [...$('chosen').children].map(
+    (row) => row.firstChild.textContent + '. ' + row.lastChild.textContent,
+  );
+  const inference = $('inference').textContent;
+  const proof = $('proof').textContent;
+  return [
+    '所选项　' + lines.join('\n'),
+    (inference || proof) && $('inferenceLabel').textContent + '　' + (inference || proof),
+    inference && proof,
+  ].filter(Boolean).join('\n');
+}
+
 function event(e) {
   if (e.event === 'snapshot') {
     saveStep(e);
@@ -301,6 +368,7 @@ function event(e) {
     $('verdict').hidden = !head;
     $('verdict').textContent = head;
     $('proof').textContent = r.proof;
+    showComparison(r);
     $('extra').textContent = '';
     $('answer').scrollTop = 0;
     txt = r.proof;
@@ -426,9 +494,7 @@ $('stop').onclick = async () => {
 };
 $('copy').onclick = async () => {
   try {
-    await navigator.clipboard.writeText(
-      ($('verdict').hidden ? '' : $('verdict').textContent + '\n') + $('proof').textContent,
-    );
+    await navigator.clipboard.writeText(copyAnswer());
     $('copy').textContent = '已复制';
     setTimeout(() => ($('copy').textContent = '复制解答'), 1400);
   } catch {

@@ -34,6 +34,17 @@ files = {
 }
 
 
+def with_display_options(result, question):
+    """Supply labels for comparison only, after the answer is final."""
+    pick = result.get("pick")
+    if not pick or result.get("status") != "done" or not isinstance(question, str):
+        return result
+    parsed = flow.search.parse(flow.clean_options(question.strip()))
+    if parsed and set(pick) <= {o["letter"] for o in parsed["options"]}:
+        return dict(result, displayOptions=parsed["options"])
+    return result
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -133,7 +144,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     gate.release()
             if self.path == "/review":
-                return self.reply(flow.revise(d))
+                return self.reply(with_display_options(flow.revise(d), d.get("q")))
             if self.path == "/exit":
                 if gate.locked() or ocr_lock.locked():
                     return self.reply({"error": "请先停止任务。"}, 409)
@@ -217,6 +228,10 @@ class Handler(BaseHTTPRequestHandler):
             record("running")
             self.begin(200, "application/x-ndjson; charset=utf-8")
             result = flow.answer(d, job)
+            # Local runs already sent their parsed options. External runs retain
+            # the original question as their editable stem, including all options.
+            if not getattr(job, "parsed", None):
+                result = with_display_options(result, d.get("q"))
             job.emit("result", **result)
         except rt.Stopped:
             send({"event": "cancelled"})
