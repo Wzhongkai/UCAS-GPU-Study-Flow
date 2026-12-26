@@ -47,6 +47,9 @@ info = {}
 def init():
     if info:
         return info
+    rag_server.ROOT = runtime
+    exe, backend, device, vram = rag_server.detect_gpu_runtime()
+    rag_server.patch_engine_8k_gpu(exe, device, backend=backend, vram_mib=vram)
     # The original procedure loader writes on startup, so isolate just that temporary cache.
     data = rag.DATA_DIR
     isolated = Path(cache.name)
@@ -57,8 +60,6 @@ def init():
         search.init(data / "knowledge.sqlite3")
     finally:
         rag_server.ROOT = runtime
-    exe, backend, device, vram = rag_server.detect_gpu_runtime()
-    rag_server.patch_engine_8k_gpu(exe, device, backend=backend, vram_mib=vram)
     info.update(
         records=len(search.records),
         methods=len(et.records()),
@@ -174,7 +175,10 @@ class Job:
         while True:
             self.check()
             reason = "interrupted"
-            h = http.client.HTTPConnection(engine.host, engine.port, timeout=180)
+            # A long prompt may take several minutes before the first CPU token.
+            # The active socket is still closed immediately on pause or stop.
+            timeout = 600 if info.get("backend") == "cpu" else 180
+            h = http.client.HTTPConnection(engine.host, engine.port, timeout=timeout)
             try:
                 h.request(
                     "POST",

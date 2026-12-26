@@ -91,7 +91,6 @@ def main():
     env.setdefault("GPU_KB_PROC_MODE", "auto")
     env.setdefault("GPU_KB_MULTI_AUDIT", "1")
     env.setdefault("GPU_KB_CTX", "8192")
-    env.setdefault("LLAMA_ARG_CACHE_RAM", "512")
 
     pass_args = []
     i = 0

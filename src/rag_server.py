@@ -26,6 +26,7 @@ SRC_DIR = Path(__file__).resolve().parent
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
+import build_rag
 import choice_output
 import cann_reason
 import cuda_cards
@@ -33,6 +34,7 @@ import course_checks
 import course_notes
 import exercise_templates
 import engine
+import llama_host
 import gemm_tool
 import procedure_rag
 import procedure_solver
@@ -59,9 +61,8 @@ def detect_gpu_runtime():
     """Return (exe_path, gpu_backend, device_arg) across Windows Vulkan, macOS Metal, and CPU."""
     if sys.platform == "win32":
         vk_exe = ROOT / "models" / "runtime-vulkan" / "llama-server.exe"
-        cpu_exe = ROOT / "models" / "runtime" / "llama-server.exe"
         if USE_GPU == "0" or not vk_exe.is_file():
-            return (cpu_exe if cpu_exe.is_file() else vk_exe), "cpu", None, 0
+            return llama_host.windows_cpu_server(ROOT), "cpu", None, 0
         try:
             out = subprocess.check_output(
                 [str(vk_exe), "--list-devices"],
@@ -83,7 +84,7 @@ def detect_gpu_runtime():
                 return vk_exe, "vulkan", dev, vram
         except Exception:
             pass
-        return (cpu_exe if cpu_exe.is_file() else vk_exe), "cpu", None, 0
+        return llama_host.windows_cpu_server(ROOT), "cpu", None, 0
 
     # macOS / Linux cross-platform lookup
     exe = None
@@ -186,9 +187,12 @@ _AUDIT_SCHEMA = {
 
 def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: int = 0):
     """Patch engine.start and engine.generate for 8K context, GPU offload, and Procedure Solver (keeps user model, default 4B 8K)."""
-    orig_generate = engine.generate
     if not backend:
         backend = "vulkan" if vk_device else ("metal" if (sys.platform == "darwin" and USE_GPU != "0") else "cpu")
+
+    # Different llama.cpp builds can rank the same embeddings differently.
+    # Keep both workers on the selected build without offloading embeddings.
+    build_rag.EMB_RUNTIME = exe_path
 
     def start_8k(target_size=None):
         want = engine.size
@@ -208,13 +212,14 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
             with socket.socket() as s:
                 s.bind((engine.host, 0))
                 engine.port = s.getsockname()[1]
+            cwd, model_path = llama_host.model_location(exe_path, target_weights)
             cmd = [
                 str(exe_path),
                 "--host", engine.host,
                 "--port", str(engine.port),
                 "--api-key", engine.token,
                 "--no-webui",
-                "-m", str(target_weights.resolve()),
+                "-m", model_path,
                 "-c", str(CTX_SIZE),
                 "-np", "1",
             ]
@@ -225,12 +230,12 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
             elif backend == "metal":
                 cmd += ["-ngl", "99", "-t", str(engine.threads)]
             else:
-                cmd += ["-ngl", "0", "-t", str(engine.threads), "-tb", str(min(12, engine.threads + 4))]
-            popen_kw = dict(stdin=subprocess.DEVNULL, cwd=exe_path.parent)
+                threads, batch = llama_host.cpu_threads(limit=engine.threads)
+                cmd += ["-ngl", "0", "-t", str(threads), "-tb", str(batch)]
+            popen_kw = dict(stdin=subprocess.DEVNULL, cwd=cwd)
             if sys.platform == "win32":
                 popen_kw["creationflags"] = 0x08000000
-            env = os.environ.copy()
-            env.setdefault("LLAMA_ARG_CACHE_RAM", "512")
+            env = llama_host.generation_env(backend)
             if sys.platform.startswith("linux"):
                 ld = env.get("LD_LIBRARY_PATH", "")
                 env["LD_LIBRARY_PATH"] = f"{exe_path.parent}:{ld}" if ld else str(exe_path.parent)

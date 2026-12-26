@@ -15,11 +15,14 @@ from pathlib import Path
 
 import numpy as np
 
+import llama_host
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = ROOT / "data" if (ROOT / "data").is_dir() else ROOT
 DB_PATH = DATA_DIR / "knowledge.sqlite3"
 BOOKS_DIR = ROOT / "books"
 EMB_MODEL = ROOT / "models" / "embeddings" / "Qwen3-Embedding-0.6B-Q8_0.gguf"
+EMB_RUNTIME = None  # A running app may already have selected a compatible build.
 INDEX_NPZ = DATA_DIR / "rag_index.npz"
 INDEX_META = DATA_DIR / "rag_index.meta.json"
 BOOKS_JSON = DATA_DIR / "rag_books.json"
@@ -30,13 +33,13 @@ def find_llama_server(prefer_gpu=True):
     env_path = os.environ.get("LLAMA_SERVER_PATH", "").strip()
     if env_path and Path(env_path).is_file():
         return Path(env_path), False
+    if not prefer_gpu and EMB_RUNTIME is not None and EMB_RUNTIME.is_file():
+        return EMB_RUNTIME, False  # Same executable as generation, still CPU layers.
     if sys.platform == "win32":
         vk = ROOT / "models" / "runtime-vulkan" / "llama-server.exe"
-        cpu = ROOT / "models" / "runtime" / "llama-server.exe"
         if prefer_gpu and vk.is_file():
             return vk, True
-        if vk.is_file():
-            return vk, False
+        cpu = llama_host.windows_cpu_server(ROOT)
         if cpu.is_file():
             return cpu, False
         raise FileNotFoundError("llama-server.exe not found in models/runtime-vulkan or models/runtime")
@@ -317,13 +320,14 @@ class EmbeddingServer:
         with socket.socket() as s:
             s.bind((HOST, 0))
             self.port = s.getsockname()[1]
+        cwd, model_path = llama_host.model_location(exe, EMB_MODEL)
         cmd = [
             str(exe),
             "--host", HOST,
             "--port", str(self.port),
             "--api-key", self.token,
             "--no-webui",
-            "-m", str(EMB_MODEL.resolve()),
+            "-m", model_path,
             "--embedding",
             "--pooling", "last",
             "-c", "4096",
@@ -334,14 +338,15 @@ class EmbeddingServer:
         if self.use_gpu and has_vk:
             cmd += ["--device", "Vulkan0", "-ngl", "99"]
         else:
-            threads = min(8, max(2, (os.cpu_count() or 8) // 2))
-            cmd += ["-ngl", "0", "-t", str(threads), "-tb", str(min(12, threads + 2))]
+            threads, batch = llama_host.cpu_threads(limit=8)
+            cmd += ["-ngl", "0", "-t", str(threads), "-tb", str(batch)]
         self.devnull = open(os.devnull, "wb")
         env = os.environ.copy()
+        env.setdefault("LLAMA_ARG_CACHE_RAM", "0")
         if sys.platform.startswith("linux"):
             ld = env.get("LD_LIBRARY_PATH", "")
             env["LD_LIBRARY_PATH"] = f"{exe.parent}:{ld}" if ld else str(exe.parent)
-        popen_kw = dict(stdin=subprocess.DEVNULL, stdout=self.devnull, stderr=self.devnull, cwd=exe.parent, env=env)
+        popen_kw = dict(stdin=subprocess.DEVNULL, stdout=self.devnull, stderr=self.devnull, cwd=cwd, env=env)
         if sys.platform == "win32":
             popen_kw["creationflags"] = 0x08000000
         self.proc = subprocess.Popen(cmd, **popen_kw)
