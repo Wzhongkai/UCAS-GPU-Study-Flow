@@ -1,0 +1,203 @@
+"""Single-slot loopback service. The workbench does not store uploaded questions."""
+
+import argparse
+import http.client
+import json
+import re
+import threading
+import traceback
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+import flow
+import routing
+import local_runtime as rt
+
+ROOT = Path(__file__).resolve().parent
+gate = threading.Lock()
+active = {}
+guard = threading.Lock()
+ocr_lock = threading.Lock()
+files = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
+}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def begin(self, code, mime, size=None):
+        self.send_response(code)
+        self.send_header("Content-Type", mime)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+        )
+        if size is not None:
+            self.send_header("Content-Length", str(size))
+        self.end_headers()
+
+    def reply(self, data, code=200, mime="application/json; charset=utf-8"):
+        b = data if isinstance(data, bytes) else json.dumps(data, ensure_ascii=False).encode()
+        self.begin(code, mime, len(b))
+        self.wfile.write(b)
+
+    def ok(self):
+        port = self.server.server_port
+        host = self.headers.get("Host")
+        return (
+            host in {f"127.0.0.1:{port}", f"localhost:{port}"}
+            and self.headers.get("Origin", "http://" + host) == "http://" + host
+            and self.headers.get("Sec-Fetch-Site") != "cross-site"
+        )
+
+    def do_GET(self):
+        if not self.ok():
+            return self.reply({}, 403)
+        path = urlparse(self.path).path
+        if path == "/info":
+            info = {k: v for k, v in rt.info.items() if k != "runtime"}
+            info["providers"] = routing.capabilities()
+            return self.reply(info)
+        if path in files:
+            name, mime = files[path]
+            return self.reply((ROOT / name).read_bytes(), mime=mime)
+        self.reply({}, 404)
+
+    def do_POST(self):
+        if not self.ok() or self.headers.get("X-Flow") != "local":
+            return self.reply({}, 403)
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            upload = self.path == "/ocr"
+            if not 0 < length <= (10 * 1024**2 if upload else 400000):
+                return self.reply({"error": "内容为空或超过大小限制。"}, 413)
+            raw = self.rfile.read(length)
+            if upload:
+                import ocr_local
+
+                backend = self.headers.get("X-OCR", "auto")
+                if backend not in {"auto", "windows", "rapidocr"}:
+                    raise ValueError("未知 OCR 引擎")
+                with ocr_lock:
+                    return self.reply(ocr_local.recognize(raw, backend=backend))
+            d = json.loads(raw)
+            if not isinstance(d, dict):
+                raise ValueError("无效输入")
+            if self.path == "/review":
+                return self.reply(flow.revise(d))
+            if self.path == "/exit":
+                if gate.locked() or ocr_lock.locked():
+                    return self.reply({"error": "请先停止任务。"}, 409)
+                self.reply({"ok": True})
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+                return
+            key = d.get("id", "")
+            if not isinstance(key, str) or not re.fullmatch(r"[a-zA-Z0-9-]{8,70}", key):
+                raise ValueError("无效的任务编号。")
+            if self.path == "/control":
+                with guard:
+                    job = active.get(key)
+                    if job:
+                        job.control(d.get("action"))
+                return self.reply({"active": bool(job)})
+            if self.path == "/cancel":
+                with guard:
+                    job = active.get(key)
+                if job:
+                    job.cancel()
+                return self.reply({"stopped": bool(job)})
+            if self.path != "/solve":
+                return self.reply({}, 404)
+            if not gate.acquire(False):
+                return self.reply({"error": "单线程正在解答上一题，请稍候。"}, 409)
+            try:
+                self.handle_job(key, d)
+            finally:
+                gate.release()
+        except (BrokenPipeError, ConnectionError):
+            return
+        except (ValueError, RuntimeError, TypeError) as e:
+            return self.reply({"error": str(e)[:220]}, 400)
+        except Exception:
+            traceback.print_exc()
+            return self.reply({"error": "本地服务执行失败，请检查依赖与模型配置。"}, 500)
+
+    def handle_job(self, key, d):
+        def send(obj):
+            self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode())
+            self.wfile.flush()
+
+        job = rt.Job(send)
+        job.manual = d.get("review") is True
+        job.after = max(1, min(8, int(d.get("after", 1))))
+        with guard:
+            active[key] = job
+        try:
+            self.begin(200, "application/x-ndjson; charset=utf-8")
+            result = flow.answer(d, job)
+            job.emit("result", **result)
+        except rt.Stopped:
+            send({"event": "cancelled"})
+        except (ConnectionError, BrokenPipeError):
+            job.cancel()
+        except Exception as e:
+            if job.cancelled.is_set():
+                send({"event": "cancelled"})
+            else:
+                traceback.print_exc()
+                send(
+                    {
+                        "event": "error",
+                        "error": str(e)[:240]
+                        if isinstance(e, (ValueError, RuntimeError))
+                        else "处理失败，请查看本机服务日志。",
+                    }
+                )
+        finally:
+            with guard:
+                active.pop(key, None)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=17651)
+    parser.add_argument("--no-browser", action="store_true")
+    opt = parser.parse_args()
+    url = f"http://127.0.0.1:{opt.port}/"
+    try:
+        httpd = ThreadingHTTPServer(("127.0.0.1", opt.port), Handler)
+    except OSError:
+        try:
+            c = http.client.HTTPConnection("127.0.0.1", opt.port, timeout=3)
+            c.request("GET", "/info")
+            if json.loads(c.getresponse().read())["version"] == "GPU Flow 1":
+                if not opt.no_browser:
+                    webbrowser.open(url)
+                print("已启动", url)
+                return
+        except Exception:
+            pass
+        raise SystemExit("端口被占用。可用 --port 指定其他端口。")
+    with httpd:
+        rt.init()
+        print("GPU Flow 已启动", url, flush=True)
+        if not opt.no_browser:
+            webbrowser.open(url)
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            pass
+        finally:
+            rt.close()
+
+
+if __name__ == "__main__":
+    main()

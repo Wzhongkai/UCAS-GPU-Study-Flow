@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+*.sqlite3 binary
+*.npz binary
+*.png binary
+*.woff2 binary
+*.woff binary
+*.ttf binary

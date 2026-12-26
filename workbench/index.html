@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>GPU Flow · GPU 解题工作台</title>
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <div class="brand">
+          <svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#007d70" />
+            <path
+              d="M10 13h16M10 18h16M10 23h16M13 10v16M18 10v16M23 10v16"
+              stroke="#c1f8eb"
+              stroke-width="2.3"
+              stroke-linecap="round"
+            />
+            <rect width="5" height="5" fill="#fff" x="15.5" y="15.5" rx="1" />
+          </svg>
+          GPU Flow <span>解题工作台</span>
+        </div>
+        <div class="line">
+          <span class="lamp" id="system">正在连接</span><button id="quit" class="quiet">退出服务</button>
+        </div>
+      </div>
+    </header>
+    <main>
+      <section class="left">
+        <div class="row">
+          <h1>输入题目</h1>
+          <button class="quiet" id="clear">清空输入</button>
+        </div>
+        <div class="samples">
+          <span>试一道</span><button id="simd">SIMD 利用率</button><button id="kernel">Kernel 阅读</button
+          ><button id="concept">概念多选</button>
+        </div>
+        <div class="card editor">
+          <div id="upload">
+            <input type="file" id="pic" accept="image/png,image/jpeg" hidden />
+            <button id="pick">
+              <svg
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path
+                  d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M2 12h20M8 8h8M8 16h5"
+                /></svg
+              ><span>识别截图<small>点击、拖入或粘贴图片</small></span>
+            </button>
+            <select id="ocr" aria-label="识别引擎">
+              <option value="auto">自动 OCR</option>
+              <option value="rapidocr">RapidOCR</option>
+              <option value="windows">Windows OCR</option>
+            </select>
+          </div>
+          <div id="preview" hidden>
+            <img id="original" alt="识别原图" />
+            <div id="ocrInfo"></div>
+            <div class="line"><button id="again">重新识别</button><button id="remove">移除图片</button></div>
+          </div>
+          <div class="row"><label for="question">题干与选项</label><span id="count">0 字</span></div>
+          <textarea
+            id="question"
+            placeholder="粘贴一道题及全部选项。支持 A. 内容、字母与内容分行，或直接提问。"
+            spellcheck="false"
+            maxlength="24000"
+          ></textarea>
+          <details id="materials">
+            <summary>公共材料与代码 <small id="sCount">可选</small></summary>
+            <textarea
+              id="shared"
+              placeholder="同一题组的前提、代码或约定。切换小题时可保留。"
+              spellcheck="false"
+              maxlength="24000"
+            ></textarea>
+          </details>
+          <div id="modelChoice">
+            <div class="row">
+              <label for="provider">模型优先级</label>
+              <select id="provider">
+                <option value="antigravity" selected>Agy CLI → DeepSeek → 本地 4B</option>
+                <option value="codex">Codex CLI → DeepSeek → 本地 4B</option>
+                <option value="deepseek">DeepSeek → 本地 4B</option>
+                <option value="local">仅本地 Qwen3-4B</option>
+              </select>
+            </div>
+            <small id="modelHint">检测本机配置中。外部模型可能接收题目和相关资料。</small>
+          </div>
+          <div class="line prefs">
+            <select id="mode" aria-label="处理模式">
+              <option value="auto">自动分配</option>
+              <option value="model">始终用模型提取</option>
+              <option value="rules">仅规则验算</option></select
+            ><label class="check"><input id="defaults" type="checkbox" checked />课程约定</label>
+          </div>
+          <small id="notice">默认保留两位小数，掩码左端为线程 0。题目明确约定优先。</small>
+          <label class="check review"
+            ><input type="checkbox" id="review" />逐步确认 <small>每步完成后暂停，可改后继续</small></label
+          >
+          <div class="actions">
+            <button class="primary" id="solve">开始解题 <kbd>Ctrl ↵</kbd></button
+            ><button id="pause" disabled>暂停</button><button id="stop" disabled>停止生成</button>
+          </div>
+          <div id="error" role="alert" hidden></div>
+        </div>
+      </section>
+      <section class="right">
+        <div class="row">
+          <h1>解题结果</h1>
+          <span id="timing">单线程 · 本地运行</span>
+        </div>
+        <div id="answer" class="card answer">
+          <div class="row">
+            <strong id="status" aria-live="polite">等待输入</strong
+            ><button class="quiet" id="copy" hidden>复制解答</button>
+          </div>
+          <div id="routeLog" hidden></div>
+          <div id="verdict" hidden></div>
+          <div id="proof">提交题目后，这里会显示结论与依据。可以在生成中随时停止，已生成的内容会保留。</div>
+          <div id="expand" hidden>
+            <button id="explain">让模型解释这一步</button>
+            <div id="extra"></div>
+          </div>
+          <div id="more" hidden><button id="resume">继续生成</button></div>
+        </div>
+        <section class="card tracker">
+          <nav>
+            <button data-view="steps" class="selected">处理流程</button
+            ><button data-view="facts">题面与参数</button><button data-view="sources">检索依据</button>
+          </nav>
+          <div id="steps">
+            <section id="inspector" hidden>
+              <div class="row">
+                <strong id="stepName"></strong><button id="dismiss" class="quiet">收起</button>
+              </div>
+              <div id="stepNote"></div>
+              <div id="fields"></div>
+              <div class="line" id="decisions">
+                <button class="primary" id="advance">下一步</button><button id="auto">自动完成</button>
+              </div>
+              <small id="tip"></small>
+              <div id="editError" role="alert" hidden></div>
+            </section>
+            <ol></ol>
+          </div>
+          <div id="facts" hidden>处理后可查看题目解析结果。</div>
+          <div id="sources" hidden>检索到的方法卡与资料会显示在这里。</div>
+        </section>
+      </section>
+    </main>
+    <footer><span id="foot">加载原版知识库…</span><span>OCR 在本机完成，刷新后清空本页。</span></footer>
+    <script src="/ui.js"></script>
+  </body>
+</html>

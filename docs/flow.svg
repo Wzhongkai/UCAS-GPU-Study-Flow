@@ -1,0 +1,306 @@
+<svg xmlns="http://www.w3.org/2000/svg" version="1.1" width="1600" height="2432" viewBox="0 0 1600 2432" role="img" aria-labelledby="title desc" xml:lang="zh-CN">
+<title id="title">GPU 题目求解流程与本地 4B 模型分工</title>
+<desc id="desc">拟议的离线答题架构。图片经 OCR，文本与题组材料直接汇入预处理。4B 模型规范术语和表达并提取带原文依据的事实，规则可完全解析时跳过模型。检索知识库，校验和绑定参数，按题型执行程序或核对证据，通过校验后输出答案和可选解释。右侧展示 SIMD 利用率示例。</desc>
+<defs>
+<style>
+text {font-family:"Microsoft YaHei","PingFang SC","Noto Sans CJK SC","Noto Sans SC","Source Han Sans SC","WenQuanYi Micro Hei",sans-serif}
+.n {font-family:"Segoe UI",Arial,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+.code {font-family:"Cascadia Mono",Consolas,"DejaVu Sans Mono","Microsoft YaHei",monospace}
+</style>
+<marker id="a-main" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto" viewBox="0 0 16 16"><path d="M1 1 L14 8 L1 15 L4 8 Z" fill="#527692"/></marker>
+<marker id="a-rule" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto" viewBox="0 0 16 16"><path d="M1 1 L14 8 L1 15 L4 8 Z" fill="#165CAC"/></marker>
+<marker id="a-warn" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto" viewBox="0 0 16 16"><path d="M1 1 L14 8 L1 15 L4 8 Z" fill="#9C520C"/></marker>
+<marker id="a-ok" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto" viewBox="0 0 16 16"><path d="M1 1 L14 8 L1 15 L4 8 Z" fill="#067461"/></marker>
+<marker id="a-model" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto" viewBox="0 0 16 16"><path d="M1 1 L14 8 L1 15 L4 8 Z" fill="#6542AB"/></marker>
+<marker id="a-case" markerUnits="userSpaceOnUse" markerWidth="16" markerHeight="16" refX="13" refY="8" orient="auto" viewBox="0 0 16 16"><path d="M1 1 L14 8 L1 15 L4 8 Z" fill="#6AEDD0"/></marker>
+</defs>
+<rect x="0" y="0" width="1600" height="2432" rx="0" fill="#F3F7FA" stroke="none" stroke-width="2"/>
+<g id="header">
+<rect x="56" y="52" width="75" height="75" rx="20" fill="#112D46" stroke="none" stroke-width="2"/>
+<g transform="translate(72 68) scale(1)">
+<path d="M8 8 H35 V35 H8 Z" stroke="#6AEDD0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M15 15 H28 V28 H15 Z" stroke="#6AEDD0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M15 2 V8 M28 2 V8 M15 35 V41 M28 35 V41 M2 15 H8 M2 28 H8 M35 15 H41 M35 28 H41" stroke="#6AEDD0" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<text x="153" y="111" font-size="55" font-weight="700" fill="#112D46" text-anchor="start">GPU 题目求解流程</text>
+<rect x="830" y="70" width="174" height="43" rx="21.5" fill="#E0EAF1" stroke="none" stroke-width="2"/>
+<text x="917.0" y="99.2" font-size="22" font-weight="700" fill="#112D46" text-anchor="middle">离线架构方案</text>
+<circle cx="67" cy="165" r="7" fill="#165CAC"/>
+<text x="85" y="173" font-size="23" font-weight="700" fill="#41596D" text-anchor="start">规则与校验</text>
+<circle cx="287" cy="165" r="7" fill="#6542AB"/>
+<text x="305" y="173" font-size="23" font-weight="700" fill="#41596D" text-anchor="start">4B 模型</text>
+<circle cx="462" cy="165" r="7" fill="#067461"/>
+<text x="480" y="173" font-size="23" font-weight="700" fill="#41596D" text-anchor="start">检索与计算工具</text>
+<circle cx="755" cy="165" r="7" fill="#9C520C"/>
+<text x="773" y="173" font-size="23" font-weight="700" fill="#41596D" text-anchor="start">需要核对</text>
+</g>
+<g id="input">
+<rect x="56" y="207" width="350" height="169" rx="19" fill="#FFFFFF" stroke="#CCDCE6" stroke-width="2"/>
+<rect x="428" y="207" width="262" height="169" rx="19" fill="#FFFFFF" stroke="#CCDCE6" stroke-width="2"/>
+<rect x="712" y="207" width="292" height="169" rx="19" fill="#FFFFFF" stroke="#CCDCE6" stroke-width="2"/>
+<g transform="translate(79 231) scale(1)">
+<path d="M1 11 V2 H11 M24 2 H33 V11 M33 24 V33 H24 M11 33 H1 V24" stroke="#067461" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M0 17 H34 M9 9 H25 M9 25 H25" stroke="#067461" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<text x="130" y="259" font-size="28" font-weight="700" fill="#112D46" text-anchor="start">截图或扫描件</text>
+<text x="80" y="310" font-size="23" font-weight="400" fill="#41596D" text-anchor="start">校正图像后用 OCR 识别</text>
+<text x="80" y="346" font-size="23" font-weight="400" fill="#41596D" text-anchor="start">对照原图复核模糊字符</text>
+<g transform="translate(449 231) scale(1)">
+<path d="M5 2 H24 L32 10 V34 H5 Z M23 2 V12 H32" stroke="#165CAC" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M12 18 H25 M12 25 H22" stroke="#165CAC" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<text x="503" y="259" font-size="28" font-weight="700" fill="#112D46" text-anchor="start">文本或代码</text>
+<text x="451" y="310" font-size="23" font-weight="400" fill="#41596D" text-anchor="start">直接读取原文</text>
+<text x="451" y="346" font-size="23" font-weight="400" fill="#41596D" text-anchor="start">保留代码缩进</text>
+<g transform="translate(734 231) scale(1)">
+<path d="M1 8 L18 1 L35 8 L18 15 Z M1 17 L18 24 L35 17 M1 26 L18 33 L35 26" stroke="#165CAC" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<text x="785" y="259" font-size="28" font-weight="700" fill="#112D46" text-anchor="start">公共材料</text>
+<text x="735" y="310" font-size="23" font-weight="400" fill="#41596D" text-anchor="start">题组代码、试卷约定</text>
+<text x="735" y="346" font-size="23" font-weight="400" fill="#41596D" text-anchor="start">课程默认值</text>
+<path d="M231 377 V388 Q231 403 246 403 H843 Q858 403 858 388 V377" stroke="#527692" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M530 377 V403" stroke="#527692" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="530" cy="403" r="5" fill="#527692"/>
+<path d="M530 403 V429" stroke="#527692" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-main)"/>
+</g>
+<g id="preprocess">
+<rect x="56" y="432" width="948" height="147" rx="20" fill="#FFFFFF" stroke="#CCDCE6" stroke-width="2"/>
+<rect x="83" y="453" width="58" height="46" rx="13" fill="#165CAC" stroke="none" stroke-width="2"/>
+<text x="112" y="486" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" class="n">01</text>
+<text x="162" y="487" font-size="32" font-weight="700" fill="#112D46" text-anchor="start">预处理数据</text>
+<rect x="852" y="457" width="124" height="38" rx="19.0" fill="#E6F0FE" stroke="none" stroke-width="2"/>
+<text x="914.0" y="483.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">程序规则</text>
+<text x="84" y="531" font-size="24" font-weight="400" fill="#41596D" text-anchor="start">拆分题干、选项与公共材料，恢复分行的选项，保留原文和位置。</text>
+<text x="84" y="566" font-size="24" font-weight="400" fill="#41596D" text-anchor="start">保护代码、上下标和运算符。小题明确条件优先于题组与课程约定。</text>
+<path d="M530 580 V625" stroke="#527692" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-main)"/>
+</g>
+<g id="semantic-pass">
+<rect x="56" y="628" width="948" height="402" rx="23" fill="#F9F7FF" stroke="#C9B8EF" stroke-width="2"/>
+<rect x="83" y="649" width="58" height="46" rx="13" fill="#6542AB" stroke="none" stroke-width="2"/>
+<text x="112" y="682" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" class="n">02</text>
+<text x="162" y="683" font-size="32" font-weight="700" fill="#112D46" text-anchor="start">格式化题目</text>
+<rect x="707" y="653" width="269" height="38" rx="19.0" fill="#EFE9FD" stroke="none" stroke-width="2"/>
+<text x="841.5" y="679.0" font-size="20" font-weight="700" fill="#6542AB" text-anchor="middle">4B · 与第 3 步合并调用</text>
+<text x="84" y="731" font-size="24" font-weight="400" fill="#41596D" text-anchor="start">统一术语与表达，标明对象和作用范围，保留原意与选项顺序。</text>
+<rect x="83" y="755" width="892" height="52" rx="12" fill="#EEE8FC" stroke="none" stroke-width="2"/>
+<text x="102" y="790" font-size="23" font-weight="700" fill="#6542AB" text-anchor="start">线程束  →  warp</text>
+<path d="M349 768 V794" stroke="#CEC1EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="380" y="790" font-size="23" font-weight="700" fill="#6542AB" text-anchor="start">跨束重新打包  →  合并活跃线程，重新组成 warp</text>
+<path d="M84 830 H498 M562 830 H975" stroke="#D8CDED" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M530 816 V845" stroke="#6542AB" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-model)"/>
+<rect x="83" y="853" width="58" height="46" rx="13" fill="#6542AB" stroke="none" stroke-width="2"/>
+<text x="112" y="886" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" class="n">03</text>
+<text x="162" y="887" font-size="32" font-weight="700" fill="#112D46" text-anchor="start">提取关键信息</text>
+<rect x="757" y="857" width="219" height="38" rx="19.0" fill="#EFE9FD" stroke="none" stroke-width="2"/>
+<text x="866.5" y="883.0" font-size="20" font-weight="700" fill="#6542AB" text-anchor="middle">4B 提取 · 程序核对</text>
+<text x="84" y="933" font-size="24" font-weight="400" fill="#41596D" text-anchor="start">提取所求、数值、单位、约束和否定词，每项都关联原文片段。</text>
+<text x="84" y="970" font-size="24" font-weight="400" fill="#41596D" text-anchor="start">程序核对数字所属的对象、阶段和单位。未给出的参数标记为未知。</text>
+<text x="84" y="1009" font-size="22" font-weight="700" fill="#6542AB" text-anchor="start">输出   带原文依据的结构化题目</text>
+<path d="M530 1031 V1080" stroke="#527692" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-main)"/>
+</g>
+<g id="retrieve">
+<rect x="56" y="1083" width="948" height="153" rx="20" fill="#FFFFFF" stroke="#CCDCE6" stroke-width="2"/>
+<rect x="83" y="1105" width="58" height="46" rx="13" fill="#067461" stroke="none" stroke-width="2"/>
+<text x="112" y="1138" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" class="n">04</text>
+<text x="162" y="1139" font-size="32" font-weight="700" fill="#112D46" text-anchor="start">检索知识库</text>
+<rect x="840" y="1109" width="136" height="38" rx="19.0" fill="#DDF5EE" stroke="none" stroke-width="2"/>
+<text x="908.0" y="1135.0" font-size="20" font-weight="700" fill="#067461" text-anchor="middle">RAG 检索</text>
+<text x="84" y="1184" font-size="24" font-weight="400" fill="#41596D" text-anchor="start">根据所求、单位和代码特征，查找解题方法、公式工具或课程依据。</text>
+<text x="84" y="1219" font-size="24" font-weight="400" fill="#41596D" text-anchor="start">检查候选方法的适用条件。计算题先隐藏选项数值，隔离例题参数。</text>
+<path d="M1004 505 H1031 Q1043 505 1043 517 V1147 Q1043 1159 1031 1159 H1007" stroke="#165CAC" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-rule)" stroke-dasharray="8 8"/>
+<rect x="1024" y="736.0" width="38" height="192" rx="15" fill="#E6F0FE" stroke="none" stroke-width="2"/>
+<text x="1043" y="766.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">规</text>
+<text x="1043" y="790.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">则</text>
+<text x="1043" y="814.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">能</text>
+<text x="1043" y="838.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">完</text>
+<text x="1043" y="862.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">整</text>
+<text x="1043" y="886.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">解</text>
+<text x="1043" y="910.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">析</text>
+<path d="M530 1237 V1283" stroke="#527692" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-main)"/>
+</g>
+<g id="bind">
+<rect x="56" y="1286" width="948" height="213" rx="20" fill="#FFFFFF" stroke="#CCDCE6" stroke-width="2"/>
+<rect x="83" y="1308" width="58" height="46" rx="13" fill="#165CAC" stroke="none" stroke-width="2"/>
+<text x="112" y="1341" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" class="n">05</text>
+<text x="162" y="1342" font-size="32" font-weight="700" fill="#112D46" text-anchor="start">选择解法，绑定并校验参数</text>
+<rect x="841" y="1312" width="135" height="38" rx="19.0" fill="#E6F0FE" stroke="none" stroke-width="2"/>
+<text x="908.5" y="1338.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">规则优先</text>
+<rect x="83" y="1365" width="434" height="84" rx="14" fill="#E6F0FE" stroke="none" stroke-width="2"/>
+<text x="101" y="1397" font-size="23" font-weight="700" fill="#165CAC" text-anchor="start">条件明确</text>
+<text x="101" y="1430" font-size="22" font-weight="400" fill="#112D46" text-anchor="start">按规则将原文数值填入工具字段</text>
+<rect x="540" y="1365" width="434" height="84" rx="14" fill="#EFE9FD" stroke="none" stroke-width="2"/>
+<text x="558" y="1397" font-size="23" font-weight="700" fill="#6542AB" text-anchor="start">参数含义有歧义</text>
+<text x="558" y="1430" font-size="22" font-weight="400" fill="#112D46" text-anchor="start">由 4B 在候选字段与原文证据中选择</text>
+<text x="84" y="1483" font-size="23" font-weight="400" fill="#41596D" text-anchor="start">程序检查来源、单位和必填条件。参数完整且一致时才执行。</text>
+<path d="M530 1500 V1545" stroke="#527692" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-main)"/>
+</g>
+<g id="solve">
+<rect x="56" y="1548" width="948" height="253" rx="20" fill="#FFFFFF" stroke="#CCDCE6" stroke-width="2"/>
+<rect x="83" y="1568" width="58" height="46" rx="13" fill="#067461" stroke="none" stroke-width="2"/>
+<text x="112" y="1601" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" class="n">06</text>
+<text x="162" y="1602" font-size="32" font-weight="700" fill="#112D46" text-anchor="start">按题型求解</text>
+<rect x="795" y="1572" width="181" height="38" rx="19.0" fill="#DDF5EE" stroke="none" stroke-width="2"/>
+<text x="885.5" y="1598.0" font-size="20" font-weight="700" fill="#067461" text-anchor="middle">工具与模型分工</text>
+<path d="M530 1618 V1634 M229 1646 V1643 Q229 1634 238 1634 H822 Q831 1634 831 1643 V1646" stroke="#527692" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M229 1635 V1655" stroke="#527692" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-main)"/>
+<rect x="84" y="1658" width="290" height="120" rx="14" fill="#DDF5EE" stroke="none" stroke-width="2"/>
+<text x="229" y="1693" font-size="25" font-weight="700" fill="#067461" text-anchor="middle">数值计算题</text>
+<text x="229" y="1730" font-size="22" font-weight="400" fill="#112D46" text-anchor="middle">计算器执行公式</text>
+<text x="229" y="1761" font-size="22" font-weight="400" fill="#112D46" text-anchor="middle">保留精确值和单位</text>
+<path d="M530 1635 V1655" stroke="#527692" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-main)"/>
+<rect x="385" y="1658" width="290" height="120" rx="14" fill="#DDF5EE" stroke="none" stroke-width="2"/>
+<text x="530" y="1693" font-size="25" font-weight="700" fill="#067461" text-anchor="middle">Kernel 阅读题</text>
+<text x="530" y="1730" font-size="22" font-weight="400" fill="#112D46" text-anchor="middle">程序分析索引与边界</text>
+<text x="530" y="1761" font-size="22" font-weight="400" fill="#112D46" text-anchor="middle">计算访存和资源占用</text>
+<path d="M831 1635 V1655" stroke="#527692" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-main)"/>
+<rect x="686" y="1658" width="290" height="120" rx="14" fill="#EFE9FD" stroke="none" stroke-width="2"/>
+<text x="831" y="1693" font-size="25" font-weight="700" fill="#6542AB" text-anchor="middle">概念题与多选题</text>
+<text x="831" y="1730" font-size="22" font-weight="400" fill="#112D46" text-anchor="middle">4B 逐项核对证据</text>
+<text x="831" y="1761" font-size="22" font-weight="400" fill="#112D46" text-anchor="middle">程序汇总判断结果</text>
+<path d="M229 1778 V1811 Q229 1825 243 1825 H817 Q831 1825 831 1811 V1778 M530 1778 V1825" stroke="#527692" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<circle cx="530" cy="1825" r="5" fill="#527692"/>
+<path d="M530 1825 V1850" stroke="#527692" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-main)"/>
+</g>
+<g id="validate">
+<rect x="56" y="1853" width="948" height="153" rx="20" fill="#FFFFFF" stroke="#CCDCE6" stroke-width="2"/>
+<rect x="83" y="1875" width="58" height="46" rx="13" fill="#165CAC" stroke="none" stroke-width="2"/>
+<text x="112" y="1908" font-size="25" font-weight="700" fill="#FFFFFF" text-anchor="middle" class="n">07</text>
+<text x="162" y="1909" font-size="32" font-weight="700" fill="#112D46" text-anchor="start">核验结果，匹配原选项</text>
+<rect x="842" y="1879" width="134" height="38" rx="19.0" fill="#E6F0FE" stroke="none" stroke-width="2"/>
+<text x="909.0" y="1905.0" font-size="20" font-weight="700" fill="#165CAC" text-anchor="middle">程序规则</text>
+<text x="84" y="1954" font-size="24" font-weight="400" fill="#41596D" text-anchor="start">确认得到的是最终所求，再按指定单位和精度匹配原选项。</text>
+<text x="84" y="1989" font-size="24" font-weight="400" fill="#41596D" text-anchor="start">单选须唯一匹配，多选按证据合并字母，开放题核对结论与依据。</text>
+<path d="M530 2007 V2031 M340 2056 V2043 Q340 2031 352 2031 H820 Q832 2031 832 2043 V2056" stroke="#527692" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<path d="M340 2046 V2095" stroke="#067461" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-ok)"/>
+<path d="M832 2046 V2095" stroke="#9C520C" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-warn)"/>
+<rect x="384" y="2043" width="138" height="36" rx="18.0" fill="#DDF5EE" stroke="none" stroke-width="2"/>
+<text x="453.0" y="2068.35" font-size="21" font-weight="700" fill="#067461" text-anchor="middle">校验通过</text>
+<rect x="645" y="2043" width="152" height="36" rx="18.0" fill="#FFF1D6" stroke="none" stroke-width="2"/>
+<text x="721.0" y="2068.35" font-size="21" font-weight="700" fill="#9C520C" text-anchor="middle">无法确定</text>
+</g>
+<g id="output">
+<rect x="56" y="2098" width="570" height="198" rx="23" fill="#112D46" stroke="none" stroke-width="2"/>
+<rect x="83" y="2124" width="58" height="46" rx="13" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<text x="112" y="2157" font-size="25" font-weight="700" fill="#112D46" text-anchor="middle" class="n">08</text>
+<text x="162" y="2158" font-size="32" font-weight="700" fill="#FFFFFF" text-anchor="start">输出答案</text>
+<text x="84" y="2207" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">先展示结论、单位和关键算式。</text>
+<text x="84" y="2245" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">可让 4B 解释依据，已验证的选项锁定。</text>
+<rect x="650" y="2098" width="354" height="198" rx="22" fill="#FFF7E6" stroke="#E9CA95" stroke-width="2"/>
+<g transform="translate(678 2131) scale(1)">
+<path d="M17 1 L34 32 H0 Z M17 12 V20 M17 25 V26" stroke="#9C520C" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</g>
+<text x="730" y="2158" font-size="30" font-weight="700" fill="#9C520C" text-anchor="start">待核对</text>
+<text x="677" y="2207" font-size="23" font-weight="400" fill="#79461B" text-anchor="start">指出缺失或冲突的条件。</text>
+<text x="677" y="2245" font-size="23" font-weight="400" fill="#79461B" text-anchor="start">修正输入后重新求解。</text>
+<path d="M1004 1397 H1031 Q1043 1397 1043 1409 V2186 Q1043 2198 1031 2198 H1007" stroke="#9C520C" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#a-warn)" stroke-dasharray="8 8"/>
+<rect x="1024" y="1677.5" width="38" height="240" rx="15" fill="#FFF1D6" stroke="none" stroke-width="2"/>
+<text x="1043" y="1707.5" font-size="20" font-weight="700" fill="#9C520C" text-anchor="middle">缺</text>
+<text x="1043" y="1731.5" font-size="20" font-weight="700" fill="#9C520C" text-anchor="middle">少</text>
+<text x="1043" y="1755.5" font-size="20" font-weight="700" fill="#9C520C" text-anchor="middle">参</text>
+<text x="1043" y="1779.5" font-size="20" font-weight="700" fill="#9C520C" text-anchor="middle">数</text>
+<text x="1043" y="1803.5" font-size="20" font-weight="700" fill="#9C520C" text-anchor="middle">或</text>
+<text x="1043" y="1827.5" font-size="20" font-weight="700" fill="#9C520C" text-anchor="middle">条</text>
+<text x="1043" y="1851.5" font-size="20" font-weight="700" fill="#9C520C" text-anchor="middle">件</text>
+<text x="1043" y="1875.5" font-size="20" font-weight="700" fill="#9C520C" text-anchor="middle">冲</text>
+<text x="1043" y="1899.5" font-size="20" font-weight="700" fill="#9C520C" text-anchor="middle">突</text>
+</g>
+<g id="example">
+<rect x="1083" y="52" width="461" height="2244" rx="26" fill="#10293E" stroke="none" stroke-width="2"/>
+<rect x="1122" y="90" width="154" height="41" rx="20.5" fill="#1C4655" stroke="none" stroke-width="2"/>
+<text x="1199.0" y="118.2" font-size="22" font-weight="700" fill="#6AEDD0" text-anchor="middle">贯穿示例</text>
+<text x="1122" y="191" font-size="39" font-weight="700" fill="#FFFFFF" text-anchor="start">SIMD 利用率</text>
+<text x="1122" y="252" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">460 个满 warp 先执行 9 条指令。</text>
+<text x="1122" y="289" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">每束 5 个线程继续，跨束重新</text>
+<text x="1122" y="326" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">打包后再执行 15 条指令。</text>
+<text x="1122" y="363" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">求两阶段合计的 SIMD 利用率。</text>
+<path d="M1122 407 H1507" stroke="#355166" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="1122" y="468" font-size="22" font-weight="700" fill="#6AEDD0" text-anchor="start">01    读取题面与试卷约定</text>
+<text x="1122" y="518" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">每个 warp 共有 32 个线程。</text>
+<text x="1122" y="555" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">百分比四舍五入到小数点后两位。</text>
+<path d="M1122 602 H1507" stroke="#355166" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="1122" y="673" font-size="22" font-weight="700" fill="#6AEDD0" text-anchor="start">02    统一表达</text>
+<text x="1122" y="723" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">“跨束，重新打包” 与</text>
+<text x="1122" y="760" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">“跨束重新打包” 含义相同。</text>
+<text x="1122" y="806" font-size="21" font-weight="400" fill="#FFD49A" text-anchor="start">“不跨束重组” 则保留原有分组。</text>
+<path d="M1122 838 H1507" stroke="#355166" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="1122" y="888" font-size="22" font-weight="700" fill="#6AEDD0" text-anchor="start">03    提取事实</text>
+<text x="1122" y="934" font-size="22" font-weight="400" fill="#BFD6E8" text-anchor="start">初始满束数</text>
+<text x="1506" y="934" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="end">460 束</text>
+<text x="1122" y="974" font-size="22" font-weight="400" fill="#BFD6E8" text-anchor="start">每束继续的线程</text>
+<text x="1506" y="974" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="end">5 个</text>
+<text x="1122" y="1014" font-size="22" font-weight="400" fill="#BFD6E8" text-anchor="start">两阶段指令数</text>
+<text x="1506" y="1014" font-size="24" font-weight="700" fill="#FFFFFF" text-anchor="end">9 条 / 15 条</text>
+<path d="M1122 1055 H1507" stroke="#355166" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="1122" y="1130" font-size="22" font-weight="700" fill="#6AEDD0" text-anchor="start">04    找到适用方法</text>
+<text x="1122" y="1180" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">动态重组后的 SIMD 利用率</text>
+<text x="1122" y="1217" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">＝ 有效线程指令数 ÷ 总发射槽位数</text>
+<path d="M1122 1260 H1507" stroke="#355166" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="1122" y="1332" font-size="22" font-weight="700" fill="#6AEDD0" text-anchor="start">05    把数据填入公式</text>
+<text x="1122" y="1385" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">初始线程   460 × 32 = 14,720</text>
+<text x="1122" y="1426" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">继续线程   460 × 5 = 2,300</text>
+<text x="1122" y="1467" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">跨束重组   ⌈2,300 ÷ 32⌉ = 72 束</text>
+<path d="M1122 1523 H1507" stroke="#355166" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="1122" y="1597" font-size="22" font-weight="700" fill="#6AEDD0" text-anchor="start">06    计算两阶段总量</text>
+<text x="1122" y="1644" font-size="24" font-weight="400" fill="#DBEAF5" text-anchor="start">有效线程指令数   166,980</text>
+<text x="1122" y="1683" font-size="24" font-weight="400" fill="#DBEAF5" text-anchor="start">总发射槽位数       167,040</text>
+<rect x="1122" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1146" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1170" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1194" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1218" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1242" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1266" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1290" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1314" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1338" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1362" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1386" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1410" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1434" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1458" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1482" y="1711" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1122" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1146" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1170" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1194" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1218" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1242" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1266" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1290" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1314" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1338" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1362" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1386" y="1734" width="19" height="17" rx="4" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<rect x="1410" y="1734" width="19" height="17" rx="4" fill="#536D81" stroke="none" stroke-width="2"/>
+<rect x="1434" y="1734" width="19" height="17" rx="4" fill="#536D81" stroke="none" stroke-width="2"/>
+<rect x="1458" y="1734" width="19" height="17" rx="4" fill="#536D81" stroke="none" stroke-width="2"/>
+<rect x="1482" y="1734" width="19" height="17" rx="4" fill="#536D81" stroke="none" stroke-width="2"/>
+<text x="1122" y="1789" font-size="21" font-weight="400" fill="#DBEAF5" text-anchor="start">末束 28 个线程活跃，4 个位置空闲。</text>
+<path d="M1122 1826 H1507" stroke="#355166" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="1122" y="1900" font-size="22" font-weight="700" fill="#6AEDD0" text-anchor="start">07    舍入并匹配选项</text>
+<text x="1122" y="1949" font-size="23" font-weight="400" fill="#DBEAF5" text-anchor="start">166,980 ÷ 167,040 ≈ 99.9641%</text>
+<rect x="1122" y="1976" width="184" height="51" rx="11" fill="#223F54" stroke="none" stroke-width="2"/>
+<text x="1136" y="2010" font-size="23" font-weight="700" fill="#DBEAF5" text-anchor="start" class="n">A</text>
+<text x="1291" y="2010" font-size="24" font-weight="700" fill="#DBEAF5" text-anchor="end" class="n">99.83</text>
+<rect x="1323" y="1976" width="184" height="51" rx="11" fill="#223F54" stroke="none" stroke-width="2"/>
+<text x="1337" y="2010" font-size="23" font-weight="700" fill="#DBEAF5" text-anchor="start" class="n">B</text>
+<text x="1492" y="2010" font-size="24" font-weight="700" fill="#DBEAF5" text-anchor="end" class="n">100</text>
+<rect x="1122" y="2040" width="184" height="51" rx="11" fill="#6AEDD0" stroke="none" stroke-width="2"/>
+<text x="1136" y="2074" font-size="23" font-weight="700" fill="#112D46" text-anchor="start" class="n">C</text>
+<text x="1291" y="2074" font-size="24" font-weight="700" fill="#112D46" text-anchor="end" class="n">99.96</text>
+<rect x="1323" y="2040" width="184" height="51" rx="11" fill="#223F54" stroke="none" stroke-width="2"/>
+<text x="1337" y="2074" font-size="23" font-weight="700" fill="#DBEAF5" text-anchor="start" class="n">D</text>
+<text x="1492" y="2074" font-size="24" font-weight="700" fill="#DBEAF5" text-anchor="end" class="n">47.27</text>
+<text x="1122" y="2188" font-size="58" font-weight="700" fill="#6AEDD0" text-anchor="start" class="n">C</text>
+<path d="M1187 2145 V2193" stroke="#486577" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<text x="1218" y="2188" font-size="55" font-weight="700" fill="#FFFFFF" text-anchor="start" class="n">99.96%</text>
+<text x="1122" y="2252" font-size="22" font-weight="400" fill="#DBEAF5" text-anchor="start">若保留原束，则为 D（47.27%）。</text>
+</g>
+<g id="generation-control">
+<path d="M56 2340 H1544" stroke="#CCDCE6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+<rect x="57" y="2370" width="36" height="36" rx="10" fill="#DCE8F0" stroke="none" stroke-width="2"/>
+<rect x="67" y="2380" width="16" height="16" rx="3" fill="#112D46" stroke="none" stroke-width="2"/>
+<text x="109" y="2397" font-size="24" font-weight="700" fill="#112D46" text-anchor="start">生成控制</text>
+<text x="251" y="2397" font-size="23" font-weight="400" fill="#41596D" text-anchor="start">可随时停止并保留已有内容。若上下文耗尽，明确标记截断，由用户选择是否续写。</text>
+</g>
+</svg>
