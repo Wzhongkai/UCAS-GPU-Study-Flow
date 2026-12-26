@@ -37,6 +37,8 @@ def expr(text, env):
                     value = a - b
                 case ast.Mult():
                     value = a * b
+                case ast.BitAnd():
+                    value = a & b
                 case ast.Div() | ast.Mod():
                     quotient = (abs(a) // abs(b)) * (-1 if (a < 0) != (b < 0) else 1)
                     value = quotient if isinstance(node.op, ast.Div) else a - quotient * b

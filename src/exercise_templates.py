@@ -80,6 +80,25 @@ CALC = {
 }
 
 
+# Additional cards for post-retrieval checks. The first signature must match the
+# current question. The other conditions can be supplied by common material.
+LESSONS = {
+    "warp-lane": (r"lane|坐标|行号|列号|层号", r"threadidx|块尺寸|块大小|blockdim", r"warp|线程束"),
+    "warp-issue": (r"真分支|假分支|分歧|发散|发射|同时出现真", r"threadidx|块内线程号", r"warp|线程束"),
+    "warp-loop": (r"轮数|发射|线程次数", r"for\(", r"lane", r"warp|线程束"),
+    "simt-stack": (r"栈顶|掩码|activemask", r"if\(", r"lane|simt栈"),
+    "warp-pack": (r"最少|至少|空位|空槽", r"重组|打包|编组|重排", r"warp|线程束"),
+    "tile-load": (r"输出线程|使用几次|复用", r"矩阵乘|gemm|matmul", r"输出", r"元素"),
+    "halo-overlap": (r"加载|共同|重叠|同时", r"卷积", r"步长", r"相邻|紧邻|紧挨|连续"),
+    "bank-words": (r"冲突|路数|conflict|最忙|pad|不同的?字", r"bank", r"lane", r"\["),
+    "segments": (r"段|扇区|利用率|比例", r"lane", r"对齐", r"字节|byte", r"\["),
+    "reg-deps": (r"相关|依赖|冒险", r"r\d+=r\d+", r"先|依次|顺序"),
+    "dram-row": (r"dram|行缓冲|行激活",r"bank",r"目标行|行号|访问行"),
+    "cfg": (r"图|回边|支配|有向边|idom|ipdom", r"->|→", r"入口", r"出口"),
+}
+CALC.update(LESSONS)
+
+
 def compact(text):
     text = unicodedata.normalize("NFKC", text).lower()
     return re.sub(r"[\s`]+", "", text).replace("×", "x").replace("−", "-")
@@ -129,6 +148,10 @@ def match(stem, shared=""):
     # Inline pastes sometimes include the full conventions above the labelled question.
     query = re.split(r"\((?:单选|多选|单项选择|多项选择)\)", query)[-1]
     for slug, patterns in CALC.items():
+        if slug in LESSONS:
+            if re.search(patterns[0], query) and all(re.search(p, code) for p in patterns[1:]):
+                return cards.get("calc-" + slug)
+            continue
         if all(re.search(p, query) for p in patterns):
             return cards.get("calc-" + slug)
     if len(query) < 70:

@@ -17,6 +17,9 @@ import providers
 import quant
 import server
 
+import answer_binding
+import lesson_tools
+import course_facts
 import kernel_tools
 import math_tools
 import routing
@@ -33,7 +36,22 @@ def clean_options(raw):
         m = re.fullmatch(r"\s*(?:[●•○]\s*)?([A-HＡ-Ｈ])[.、:：．)]?\s*", row)
         if m:
             labels.append((i, unicodedata.normalize("NFKC", m[1])))
-    for k, (pos, label) in enumerate(labels):
+    # A node name can itself be A..H. For a terminal two-line list only
+    # the first row of each pair is a label. Keep all source lines above it.
+    if len(labels) >= 3 and re.search(r"单选|多选|[?？]", raw):
+        tags = dict(labels)
+        rows = [i for i, line in enumerate(lines) if line.strip()]
+        for n in range(min(len(LABELS), (len(rows) - 1) // 2), 2, -1):
+            heads, bodies = rows[-2 * n :: 2], rows[-2 * n + 1 :: 2]
+            if not all(tags.get(index) == LABELS[j] for j, index in enumerate(heads)):
+                continue
+            if any(i in tags for i in bodies) and all(
+                re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_]{0,23}", lines[i].strip()) for i in bodies
+            ):
+                parts = [LABELS[j] + ". " + lines[i].strip() for j, i in enumerate(bodies)]
+                return "\n".join(lines[: heads[0]] + parts)
+    for k in range(max(0, len(labels) - len(LABELS)), len(labels)):
+        pos, label = labels[k]
         tail = labels[k:]
         if label != "A" or len(tail) < 2 or "".join(m[1] for m in tail) != LABELS[: len(tail)] or not pos:
             continue
@@ -85,7 +103,7 @@ def prepare(raw, shared="", defaults=True):
         ):
             assumptions.append("非整数结果四舍五入至小数点后两位")
             precision = 2
-        if "掩码" in stem and not re.search("最右|最左|高位|低位|位序", scope):
+        if "掩码" in stem and not re.search("最右|最左|高位|低位|位序|从左到右|从右到左", scope):
             assumptions.append("掩码最左位是线程0")
     convention = "统一约定：" + "，".join(assumptions) + "。" if assumptions else ""
     material = "\n".join(v for v in (convention, shared) if v)
@@ -94,7 +112,7 @@ def prepare(raw, shared="", defaults=True):
         b
         for a, b in [
             (r"warp|线程束", "warp"),
-            (r"重排|重新打包|重组", "线程重组"),
+            (r"重排|重新打包|重组|重新编组", "线程重组"),
             (r"共享存储|共享内存", "shared memory"),
             (r"存储体|bank", "bank"),
             (r"归约|规约", "reduction"),
@@ -193,28 +211,24 @@ def role_pass(d, job):
     fs = [byid.get(m[k]) for k in roles]
     if not all(fs) or len({f["ref"] for f in fs}) != 4:
         return m, None
-    proof = [s[f["end"] : f["end"] + 13].strip().lower() for f in fs]
-    if not all(
-        re.match(p, t)
-        for p, t in zip([r"个?\s*(?:完整|满)\s*(?:warp|线程束)", r"条", r"个?\s*线程", r"条"], proof)
-    ):
+    proof = [quant.norm(s[f["end"] : f["end"] + 32]) for f in fs]
+    units = [math_tools.FULL, r"条", r"个?(?:线程|lane)", r"条"]
+    if not all(re.match(p, t) for p, t in zip(units, proof, strict=True)):
         return m, None
     if any(not f["text"].isdigit() for f in fs):
         return m, None
     q = quant.norm(s)
-    keep = bool(re.search("禁止|不允许|不跨|不重组|保留原束|按原束", q))
-    pack = bool(re.search(r"跨(?:线程)?束.{0,8}(重新打包|重组|打包|紧密重排|压紧)|全局紧凑重排", q))
-    if re.search(r"未知|是否|未说明|不确定|各不相同|有的束|部分束|不一定|假设|改为", q):
+    if re.search(r"(?:满|完整的?)$", quant.norm(s[: fs[2]["start"]])):
         return m, None
-    expected = "保留原束" if keep else "跨束重组" if pack else None
-    if expected != m["重组方式"]:
+    pack = math_tools.pack_policy(q)
+    if pack is None or ("跨束重组" if pack else "保留原束") != m["重组方式"]:
         return m, None
     # Reject swaps between two instruction counts, including reversed narration.
     for f, wrong in [(fs[1], r"第二阶段|后段|然后|继续|再执行"), (fs[3], r"第一阶段|先执行|公共段|起初")]:
         if re.search(wrong, s[max(0, f["start"] - 9) : f["start"]]):
             return m, None
-    w = quant.width(quant.norm(d["shared"] + s))
-    return m, math_tools.simd(*(int(f["text"]) for f in fs), not keep, w)
+    w = math_tools.warp_width(quant.norm(d["shared"] + "。" + s))
+    return m, math_tools.simd(*(int(f["text"]) for f in fs), pack, w)
 
 
 def display(v, unit, places):
@@ -235,6 +249,10 @@ def display(v, unit, places):
 
 def bind(d, ev):
     p = d["p"]
+    if "verdicts" in ev:
+        return "".join(k for k, ok in ev["verdicts"] if ok), ""
+    if "kind" in ev:
+        return answer_binding.typed(p, ev)
     unit = ev["unit"]
     number = display(ev["value"], "", d["precision"])
     label = display(ev["value"], unit, d["precision"])
@@ -242,14 +260,15 @@ def bind(d, ev):
         return "", label
     if p["multiple"] or p["selectFalse"]:
         return "", label
+    exact = answer_binding.fraction_choices(p["options"], ev["value"], unit)
+    if exact is not None:
+        return exact
     pairs = []
     for o in p["options"]:
-        text = quant.norm(o["text"]).replace("字节", "b")
-        if unit and text.endswith(unit):
-            text = text[: -len(unit)]
-        if not re.fullmatch(r"[+-]?\d{1,18}(?:\.\d{1,10})?", text):
+        value = answer_binding.scalar(o["text"], unit)
+        if value is None:
             return "", label
-        pairs.append((o["letter"], Fraction(text)))
+        pairs.append((o["letter"], value))
     chosen = [k for k, v in pairs if v == Fraction(number)]
     return (chosen[0] if len(chosen) == 1 else ""), label
 
@@ -268,6 +287,7 @@ def outcome(pick, proof, route, value="", status="done"):
 
 
 KCARDS = {
+    "warp-span": "warp-lane",
     "spaced-convolution": "conv1",
     "nested-branch": "paths",
     "static-allocation": "gemm",
@@ -302,9 +322,14 @@ def normalize_data(ev, d):
     unit = ev["unit"].lower()
     ev = dict(ev, unit=unit)
     goal = re.split(r"[。?？]", d["stem"].rstrip("。?？"))[-1].lower()
-    requested = re.search(r"(?<![a-z])(?:[kmgt]i?b(?:/s)?|b/s|字节|%|(?<=[（(])b(?=[）)]))(?![a-z])", goal)
+    # A segment width or a ratio's numerator is a parameter, not the requested unit.
+    requested = re.search(
+        r"(?<![a-z])(?:[kmgt]i?b(?:/s)?|b/s|字节(?!(?:对齐)?(?:段|扇区))|%(?!\s*\d)|(?<=[（(])b(?=[）)]))(?![a-z])",
+        goal,
+    )
     if requested and unit != requested[0].replace("字节", "b"):
-        return None
+        if unit != "%" or not re.search(r"(?:比例|利用率|效率|百分比)(?:为|是|约为)?多少", goal):
+            return None
     return ev
 
 
@@ -319,7 +344,9 @@ def retrieve(d, key, job):
 def original_response(job, d, ctx):
     """Retain the original course procedures, per-option retrieval and audits.
     The worker is serial. Capture the main stream, never repair incomplete output."""
-    meta = {k: ctx[k] for k in ("directive", "brief", "spec", "fallback", "gemm") if k in ctx}
+    meta = {
+        k: ctx[k] for k in ("directive", "brief", "spec", "fallback", "gemm", "lesson_evidence") if k in ctx
+    }
     if d["shared"]:
         meta["shared_ctx"] = d["shared"]
     original, old_call = engine.streamed, engine.call
@@ -392,6 +419,14 @@ def original_response(job, d, ctx):
             if reply.startswith(("【本机", "【解题流程验算", "【CUDA 代码验算", "【课程验算"))
             else "4B · 资料推理"
         )
+        if route == "4B · 资料推理" and safe_number(d):
+            check = answer_binding.conclusion(d, body)
+            if check and check[0] != pick:
+                key, value = check
+                # A quantity mentioned in prose can still be an intermediate result.
+                note = f"模型选了 {pick}，说明末尾的 {value} 对应 {key}。请确认该数值是否为题目所求。"
+                job.emit("notice", text=note)
+                body += "\n" + note
         return outcome(pick, body, route)
     return outcome("", reply, "4B · 资料推理")
 
@@ -527,8 +562,16 @@ def run(data, job):
         job.emit("sources", items=items)
     # Compute candidates independently of answer letters. No pasted code is executed.
     ev = rule = None
-    if not direct and safe_number(d):
-        rule = kernel_tools.solve(stem, sh) if "__global__" in sh else math_tools.solve(stem, sh)
+    numeric = safe_number(d)
+    propositions = p and p["multiple"] and not p["selectFalse"]
+    if not direct and (numeric or propositions):
+        if numeric:
+            rule = kernel_tools.solve(stem, sh) if "__global__" in sh else math_tools.solve(stem, sh)
+        else:
+            inferred = None
+        if not rule:
+            material = d["material"] if "掩码最左位是线程0" in d["assumptions"] else sh
+            rule = lesson_tools.solve(stem, material, p)
         ev = normalize_data(rule or inferred, d)
         if (rule or inferred) and not ev:
             bad_unit = True
@@ -574,6 +617,21 @@ def run(data, job):
     if conflict or (unsupported and (ev or isinstance(base, tools.Evidence))):
         method = "参数或精度待复核"
     bindings = ""
+    if (
+        needs_model
+        and route != "notes"
+        and p
+        and p["multiple"]
+        and not ctx.get("rule")
+        and not ctx.get("gemm")
+    ):
+        hint = course_facts.evidence(stem, sh)
+        if hint:
+            method = retrieve(d, hint["method"], job) + " · 逐项核对"
+            ctx["lesson_evidence"] = hint["proof"]
+            bindings = "计算器中间结果　" + hint["proof"]
+    if ev and ev.get("params") and route != "notes":
+        bindings = "验算采用的参数　" + ev["params"]
     if direct and sheet and sheet.get("values"):
         bindings = "计算器参数　" + json.dumps(sheet["values"], ensure_ascii=False, default=str)
     job.checkpoint(
@@ -606,13 +664,15 @@ def run(data, job):
         key = ev["method"]
         job.unit = ev["unit"]
         pick, val = bind(d, ev)
-        name = (
-            "Kernel 静态验算"
-            if key.startswith("kernel-")
-            else "公式验算"
-            if rule
-            else routing.NAMES[job.chain.last] + " 填参 · 公式验算"
-        )
+        name = "公式验算"
+        if key.startswith("kernel-"):
+            name = "Kernel 静态验算"
+        elif key == "calc-cfg":
+            name = "控制流图验算"
+        elif key == "calc-reg-deps":
+            name = "寄存器依赖验算"
+        elif not rule:
+            name = routing.NAMES[job.chain.last] + " 填参 · 公式验算"
         if p and not pick:
             return outcome(
                 "", ev["proof"] + "\n未能唯一匹配选项，请复核单位、精度和选项。", name, val, "review"
@@ -717,16 +777,21 @@ def revise(data):
     value = data.get("value", "").strip()
     note = ""
     if data.get("rebind"):
-        m = re.fullmatch(
-            r"([+-]?\d{1,18}(?:\.\d{1,10}|/[1-9]\d{0,17})?)\s*(%|[a-zA-Z]{1,12}(?:/s)?|字节)?", value
-        )
-        if not m:
-            raise ValueError("请输入数值并保留单位，例如 99.52% 或 128 B。")
-        unit = (m[2] or "").lower().replace("字节", "b")
-        old = re.search(r"(%|[a-zA-Z]{1,12}(?:/s)?|字节)$", data.get("original", "").strip())
-        if old and old[0].lower().replace("字节", "b") != unit:
-            raise ValueError("请保持原计算结果的单位。")
-        pick, value = bind(d, {"unit": unit, "value": Fraction(m[1])})
+        typed = answer_binding.edited(data.get("original", "").strip(), value, d["stem"])
+        if typed:
+            pick, value = bind(d, typed)
+        else:
+            unit_pattern = r"%|[a-zA-Z]{1,12}(?:/s)?|字节|路|条(?:指令)?|段|次|轮|个(?:线程|像素|元素|warp)?"
+            m = re.fullmatch(
+                r"([+-]?\d{1,18}(?:\.\d{1,10}|/[1-9]\d{0,17})?)\s*(" + unit_pattern + r")?", value
+            )
+            if not m:
+                raise ValueError("请输入数值并保留单位，例如 99.52% 或 128 B。")
+            unit = (m[2] or "").lower().replace("字节", "b")
+            old = re.search(r"(" + unit_pattern + r")$", data.get("original", "").strip())
+            if old and old[0].lower().replace("字节", "b") != unit:
+                raise ValueError("请保持原计算结果的单位。")
+            pick, value = bind(d, {"unit": unit, "value": Fraction(m[1])})
         note = (
             "修订数值已重新匹配选项。"
             if pick

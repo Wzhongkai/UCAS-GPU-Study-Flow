@@ -6,8 +6,11 @@ from collections import Counter
 from fractions import Fraction
 
 
-def result(method, value, proof, unit=""):
-    return dict(method="calc-" + method, value=value, unit=unit, proof=proof)
+def result(method, value, proof, unit="", *, params=""):
+    evidence = dict(method="calc-" + method, value=value, unit=unit, proof=proof)
+    if params:
+        evidence["params"] = params
+    return evidence
 
 
 def ceil(n, d):
@@ -32,6 +35,8 @@ def simd(groups, first, remaining, second, repack, width=32):
         f"前后段分别发射 {groups} 和 {later} 束。有效线程指令 {useful} 条，"
         f"发射槽位 {slots} 个。利用率为 {useful}÷{slots}×100%。",
         "%",
+        params=f"初始 {groups} 束，每束 {width} 线程，公共段 {first} 条，每束继续 {remaining} 线程，后段 {second} 条。"
+        + ("跨束打包。" if repack else "保留原束。"),
     )
 
 
@@ -40,11 +45,54 @@ def _numbers(text, pattern):
     return matches.pop() if len(matches) == 1 else None
 
 
-def _width(text):
-    explicit = set(re.findall(r"(?:warp|线程束)(?:宽度?|大小|为|有|含|=)+(\d+)(?:个?线程)?", text))
-    if len(explicit) > 1 or re.search(r"warp宽度?(?:未知|不确定|可变)|wavefront|amd", text):
+def warp_width(text):
+    """Read only width declarations. Survivors per original warp are not its width."""
+    if re.search(
+        r"(?:warp|线程束|束)(?:的)?(?:宽度?|大小|size)(?:为|是|=)?(?:未知|不确定|不详|可变|未给|未指定|不固定)|wavefront|amd",
+        text,
+    ):
         return None
-    return int(next(iter(explicit))) if explicit else 32
+    widths = {
+        int(m[1])
+        for pat in (
+            r"(?:warp|线程束|束)(?:的)?(?:宽度?|大小|size|width|线程数)(?:为|是|=|:)?(\d+)",
+            r"(?:warp|线程束)(?:由|最多容纳)(\d+)个?(?:线程|lane)",
+            r"(?<![a-z])(?:warpsize|束宽)(?:为|是|=|:)?(\d+)",
+            r"(?:完整的?|满)(\d+)个?线程(?:warp|线程束)",
+            r"(?:完整的?|满|新)(?:warp|线程束)(?:的|有|含有?|包含|由|最多容纳|为|=)(\d+)个?(?:线程|lane)",
+            r"(?<!原)(?<!每)(?<!每个)(?:warp|线程束)(?:含有?|包含|有|为|=)(\d+)个?(?:线程|lane)(?!继续|活跃|参与|执行|走|进入|保留|需要)",
+            r"(\d+)个?线程(?:组成|构成)一个(?:warp|线程束)",
+        )
+        for m in re.finditer(pat, text)
+    }
+    if not widths:
+        # "per warp K threads" alone may also describe survivors, so require
+        # an explicit declaration of the packet's full size.
+        by_count = re.findall(r"每个?(?:warp|线程束)(?:包含|含|有)(\d+)个?线程(?:组成|构成|[,。;]|$)", text)
+        widths.update(map(int, by_count))
+    if len(widths) > 1:
+        return None
+    w = widths.pop() if widths else 32
+    return w if 1 <= w <= 128 else None
+
+
+FULL = r"个?(?:满|完整的?)(?:\d+个?线程)?(?:warp|线程束)"
+SURVIVORS = r"(?:每个?原?(?:warp|线程束|束)|各束)(?:恰有|仅有|只有|剩下?|留下|保留|有|仍有|还剩|仅剩)(\d+)个?(?:线程|lane)"
+
+
+def pack_policy(q):
+    """Use the same scope check for model fields and raw-text verification."""
+    if re.search(
+        r"是否|未知|不确定|无法确定|未说明|部分束|有些束|其余束|有的束|各不相同|有些warp|不一定|仅在块内|各自块内|块内重组|改为",
+        q,
+    ):
+        return None
+    scope = r"(?:跨(?:所有|全部)?原?(?:线程束|束|warp)|(?:在)?(?:全部|所有)原?(?:warp|线程束)之间|全局)"
+    action = r"[,、]?(?:重新|紧密|紧凑|再次|统一|进行)*(?:打包|重组|编组|重排|压紧|分组)"
+    no = r"(?:禁止|不允许|不进行|不做|没有|无需|不能|不)(?:" + scope + r"|重组|重排|重新打包)|保留原束|按原束"
+    keep = bool(re.search(no, q))
+    packed = bool(re.search(scope + action, re.sub(no, "", q)))
+    return packed if packed != keep else None
 
 
 def _simd(q, w):
@@ -52,33 +100,20 @@ def _simd(q, w):
         w and re.search(r"(?:simd)?(?:利用率|效率)", q) and re.search(r"两阶段|两段|合计|整体|总利用率", q)
     ):
         return
-    initial = _numbers(q, r"(\d+)个?(?:满|完整)(?:warp|线程束)")
+    initial = _numbers(q, r"(\d+)" + FULL)
     common = _numbers(
         q,
         r"(?:全体|全员|所有线程)?(?:先|首先|起初|开始|第一阶段|公共段)(?:大家|全员|都|共同)?(?:执行|发射)(\d+)条",
     )
-    left = _numbers(
-        q,
-        r"(?:每(?:个)?(?:原)?(?:warp|线程束|束)|各束)(?:恰有|仅有|只有|剩下?|保留|有)(\d+)个?线程",
-    )
+    left = _numbers(q, SURVIVORS)
     later = _numbers(
         q,
-        r"(?:后再?|随后再?|继续|第二阶段|按原束(?:再)?|保留原束(?:再)?|后段)(?:执行|发射|做)(\d+)条",
+        r"(?:后再?|随后再?|再|继续|第二阶段|按原束(?:再)?|保留原束(?:再)?|后段)(?:执行|发射|做)(\d+)条",
     )
     if not (initial and common and left and later):
         return
-    if re.search(r"是否|未知|不确定|无法确定|未说明|部分束|有些束|其余束|有的束", q):
-        return
-    no = r"(?:禁止|不允许|不进行|不做|没有|无需|不)(?:跨束|重组|重排|重新打包)|保留原束|按原束"
-    keep = bool(re.search(no, q))
-    scrub = re.sub(no + r"(?:重新|紧密|紧凑|打包|重组|重排|压紧)*", "", q)
-    pack = bool(
-        re.search(
-            r"跨(?:线程)?束[，,、]?(?:重新|紧密|紧凑|再次)*(?:打包|重组|重排|压紧)|全局紧凑重排",
-            scrub,
-        )
-    )
-    if pack == keep:
+    pack = pack_policy(q)
+    if pack is None:
         return
     return simd(initial[0], common[0], left[0], later[0], pack, w)
 
@@ -382,7 +417,7 @@ def solve(stem, shared=""):
         q,
     ):
         return
-    width = _width(q + normalize(shared))
+    width = warp_width(q + "。" + normalize(shared))
     results = [
         v
         for v in (

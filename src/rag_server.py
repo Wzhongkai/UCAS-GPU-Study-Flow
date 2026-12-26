@@ -423,6 +423,11 @@ def patch_engine_8k_gpu(exe_path: Path, vk_device, backend: str = "", vram_mib: 
                     elif diag["cann_evidence"]:
                         proc_evidence = diag["cann_evidence"]
 
+            # Feed the same derived facts to both the initial answer and the per-option audit.
+            # The workbench supplies no proposed letters or option text here.
+            if spec and spec.multi and d.get("lesson_evidence"):
+                proc_evidence = "\n".join(filter(None, [d["lesson_evidence"], proc_evidence]))
+
             # Never inject conflicting free CALC alongside GEMM tool
             calc_on = bool(USE_CALC_TOOL and calc_tool and not tool and calc_tool.should_enable(q, tool))
             calc_proof = ""
