@@ -90,6 +90,7 @@ class Job:
         self.cancelled = threading.Event()
         self.stream_socket = None
         self.stop_provider = None
+        self.used_local_model = False
         self.started = time.monotonic()
         self.pause = threading.Event()
         self.manual = False
@@ -155,6 +156,7 @@ class Job:
         self.emit("stage", step=index, detail=detail)
 
     def complete(self, prompt, budget, schema=None, show=True, extra=None):
+        self.used_local_model = True
         self.check()
         kwargs = dict(
             prompt=prompt,

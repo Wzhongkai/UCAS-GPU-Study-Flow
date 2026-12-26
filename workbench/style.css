@@ -20,8 +20,8 @@ header {
 .bar,
 main,
 footer {
-  max-width: 1330px;
-  padding: 0 4%;
+  width: 100%;
+  padding: 0 clamp(12px, 1.6vw, 36px);
   margin: auto;
 }
 .bar,
@@ -43,7 +43,7 @@ footer,
   justify-content: space-between;
 }
 .bar {
-  height: 75px;
+  height: 60px;
 }
 .brand {
   font:
@@ -118,11 +118,11 @@ button:disabled {
 main {
   display: grid;
   grid-template-columns: minmax(0, 1.03fr) minmax(0, 1fr);
-  gap: 32px;
-  margin-top: 32px;
+  gap: clamp(14px, 1.35vw, 26px);
+  margin-top: 16px;
 }
 h1 {
-  font-size: 24px;
+  font-size: 22px;
   letter-spacing: 0.2px;
   margin: 0;
 }
@@ -130,7 +130,7 @@ h1 {
   min-height: 34px;
 }
 main > section > .row {
-  margin-bottom: 19px;
+  margin-bottom: 10px;
 }
 .row span,
 .samples,
@@ -142,7 +142,7 @@ footer,
   line-height: 1.65;
 }
 .samples {
-  margin-bottom: 18px;
+  margin: 0;
   gap: 8px;
   flex-wrap: wrap;
 }
@@ -371,7 +371,6 @@ nav .selected {
   font-size: 14px;
   line-height: 1.65;
   overflow-wrap: anywhere;
-  max-height: 680px;
   overflow: auto;
 }
 ol {
@@ -382,7 +381,7 @@ ol {
 li {
   position: relative;
   display: grid;
-  grid-template-columns: 33px 1fr;
+  grid-template-columns: 33px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   min-height: 56px;
@@ -393,7 +392,7 @@ li:before {
   display: block;
   position: absolute;
   left: 16px;
-  top: 50%;
+  top: 28px;
   width: 1px;
   height: 100%;
   background: #d5e0e4;
@@ -423,15 +422,15 @@ li b {
   color: #fff;
   box-shadow: 0 0 0 4px #d6f1eb;
 }
-li div {
+li > div {
   font-weight: 600;
 }
-li small {
+li > div small {
   display: block;
   font-weight: 400;
   margin-top: 1px;
 }
-.now div {
+.now > div {
   color: #007565;
 }
 .warn b {
@@ -458,8 +457,7 @@ li small {
   white-space: normal;
 }
 footer {
-  padding-top: 24px;
-  padding-bottom: 31px;
+  padding-block: 10px;
 }
 [hidden] {
   display: none !important;
@@ -485,9 +483,7 @@ footer {
   #question {
     height: 185px;
   }
-  .samples {
-    margin-bottom: 12px;
-  }
+
   main > section > .row {
     margin-bottom: 12px;
   }
@@ -540,12 +536,15 @@ footer {
     gap: 4px;
   }
 }
-#expand {
-  margin-top: 14px;
-  color: #dcebe9;
+.answer-tools {
+  gap: 2px;
 }
-#expand button {
-  color: #00694d;
+.answer .quiet:hover:not(:disabled) {
+  background: #24505b;
+  color: white;
+}
+#extra:empty {
+  display: none;
 }
 #extra {
   margin-top: 10px;
@@ -557,11 +556,10 @@ footer {
 }
 
 .review {
-  margin-top: 14px;
-  flex-wrap: wrap;
+  margin: 0;
 }
 .review small {
-  margin-left: 5px;
+  display: none;
 }
 #pause {
   min-width: 75px;
@@ -569,9 +567,6 @@ footer {
 #pause:not(:disabled) {
   background: #f3faf9;
   color: #007166;
-}
-#steps li {
-  grid-template-columns: 33px minmax(0, 1fr) auto;
 }
 li .inspect {
   background: #f2f8f7;
@@ -584,7 +579,9 @@ li.selected b {
   box-shadow: 0 0 0 4px #aee1d5;
 }
 #inspector {
-  margin-bottom: 14px;
+  grid-column: 2 / -1;
+  min-width: 0;
+  margin: 0 0 7px;
   padding: 14px 16px;
   background: #f3f9f8;
   border: 1px solid #cfe6e0;
@@ -596,7 +593,7 @@ li.selected b {
 }
 #stepNote {
   margin: 6px 0 12px;
-  max-height: 144px;
+  max-height: max(160px, 24vh);
   overflow: auto;
   white-space: pre-wrap;
   color: #355463;
@@ -638,9 +635,6 @@ li.selected b {
   color: #9d3112;
   margin-top: 7px;
 }
-.tracker:has(#inspector:not([hidden])) #steps {
-  max-height: none;
-}
 @media (max-width: 500px) {
   .bar {
     padding: 0 3%;
@@ -661,9 +655,7 @@ li.selected b {
   #stop {
     width: auto;
   }
-  .review small {
-    font-size: 12px;
-  }
+
   .tracker #steps {
     padding: 12px;
   }
@@ -681,41 +673,494 @@ li.selected b {
   }
 }
 
-#modelChoice {
-  margin: 12px 0 0;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-}
-#modelChoice label {
+.settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 12px;
   font-size: 14px;
+  font-weight: 600;
+  background: white;
+  color: #244853;
+  text-decoration: none;
+  white-space: nowrap;
 }
-#modelChoice select {
-  max-width: 75%;
-  font-size: 13px;
+.settings-link:hover {
+  background: #eaf5f2;
+  border-color: #a0cbc4;
+  color: var(--green);
 }
-#modelHint {
-  display: block;
-  margin: 7px 0;
-  line-height: 1.6;
+.settings-link span {
+  color: var(--green);
+}
+@media (max-width: 740px) {
+  .bar .line {
+    gap: 5px;
+  }
+  .settings-link {
+    font-size: 13px;
+    padding: 7px 9px;
+  }
+  .settings-link svg {
+    display: none;
+  }
+}
+@media (max-width: 575px) {
+  .bar:has(#system) {
+    min-height: 65px;
+    height: auto;
+    padding-block: 9px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .bar:has(#system) .line {
+    display: contents;
+  }
+  #system {
+    order: 3;
+    flex-basis: 100%;
+    font-size: 12px;
+    padding-left: 3px;
+  }
+  #settings {
+    margin-left: auto;
+  }
+}
+
+/* Keep the question, answer and current step available side by side on desktops. */
+#steps {
+  overflow-anchor: none;
+}
+li.selected > div {
+  color: var(--green);
+}
+#steps li.selected {
+  row-gap: 6px;
+}
+#verdict,
+#error {
   overflow-wrap: anywhere;
 }
-#routeLog {
-  font-size: 12px;
-  color: #b5e3dc;
-  line-height: 1.65;
-  max-height: 115px;
-  overflow-y: auto;
-  margin-top: 4px;
+#fields,
+#fields select,
+#fields textarea {
+  min-width: 0;
 }
-@media (max-width: 500px) {
-  #modelChoice .row {
-    gap: 5px;
+#shared {
+  tab-size: 4;
+}
+@media (min-width: 901px) and (min-height: 660px) {
+  .workbench {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    height: 100vh;
+    height: 100dvh;
+  }
+  .workbench main {
+    margin: 14px auto 0;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .left,
+  .right,
+  .editor,
+  .tracker {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .editor,
+  .tracker {
+    flex: 1;
+  }
+  .editor {
+    padding: clamp(13px, 1.15vw, 22px);
+    overflow: auto;
+  }
+  .editor > *,
+  .samples,
+  .tracker nav,
+  .right > .row,
+  .left > .row {
+    flex-shrink: 0;
+  }
+  #question {
+    flex: 1 0 auto;
+    height: 135px;
+    min-height: 135px;
+    margin-block: 5px 10px;
+  }
+  #shared {
+    height: clamp(136px, 22vh, 410px);
+    min-height: 130px;
+    margin-block: 4px 10px;
+  }
+  .answer {
+    margin-top: 0;
+    flex-shrink: 0;
+    min-height: 106px;
+    max-height: 40vh;
+    overflow: auto;
+    padding: 14px 20px 18px;
+  }
+  #proof,
+  #extra {
+    max-height: none;
+    overflow: visible;
+  }
+  #verdict {
+    font-size: 26px;
+    margin-top: 3px;
+  }
+  #proof {
+    margin-top: 5px;
+  }
+
+  .tracker {
+    margin-top: 14px;
+  }
+  #steps ol {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  #steps li {
+    flex: 1 0 auto;
+  }
+  #steps li:not(.selected)::before {
+    top: 50%;
+  }
+
+  #steps #decisions {
+    position: sticky;
+    bottom: -6px;
+    background: #f3f9f8;
+    padding-block: 6px;
+    box-shadow: 0 -5px 8px #f3f9f8;
+  }
+  #stepNote {
+    margin-block: 1px 8px;
+  }
+  #fields textarea,
+  #fields select {
+    margin-bottom: 7px;
+  }
+  .tracker > div {
+    flex: 1;
+    min-height: 0;
+    padding: 10px clamp(14px, 1.2vw, 24px);
+  }
+  .tracker nav {
+    padding: 0 clamp(14px, 1.2vw, 24px);
+  }
+  .tracker nav button {
+    padding: 13px 0 11px;
+  }
+  #steps li {
+    min-height: clamp(51px, 6.5vh, 78px);
+    padding: 4px 0;
+  }
+  #steps li:before {
+    top: clamp(25px, 3.25vh, 39px);
+  }
+  #upload {
+    margin-bottom: 10px;
+  }
+  .prefs {
+    margin-top: 7px;
+    padding-top: 12px;
+  }
+  .actions {
+    margin-top: 12px;
+  }
+}
+@media (min-width: 901px) and (max-height: 875px) {
+  .workbench .bar {
+    height: 52px;
+  }
+  .workbench main {
+    margin-top: 9px;
+  }
+  .workbench footer {
+    padding-block: 6px;
+  }
+  .workbench main > section > .row {
+    margin-bottom: 7px;
+  }
+
+  .editor {
+    padding: 12px 16px;
+  }
+  #upload {
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  #pick small {
+    display: inline;
+    margin-left: 10px;
+  }
+  #question {
+    min-height: 112px;
+    height: 112px;
+  }
+  #shared {
+    height: clamp(120px, 22vh, 176px);
+    min-height: 110px;
+  }
+  #question,
+  #shared {
+    padding: 10px;
+    line-height: 1.52;
+  }
+  #question {
+    margin-block: 4px 6px;
+  }
+  #materials summary {
+    padding-block: 4px;
+  }
+  .prefs {
+    margin-top: 5px;
+  }
+  #materials[open] #shared {
+    margin-bottom: 5px;
+  }
+  .actions button {
+    height: 42px;
+  }
+  .actions {
+    margin-top: 8px;
+  }
+  .prefs {
+    padding-top: 9px;
+  }
+  .tracker {
+    margin-top: 10px;
+  }
+  .answer {
+    padding: 9px 16px 11px;
+    min-height: 82px;
+  }
+  .tracker nav button {
+    padding: 10px 0 9px;
+  }
+  #steps li {
+    min-height: 45px;
+    padding: 2px 0;
+    line-height: 1.36;
+  }
+  #steps li > div small {
+    line-height: 1.4;
+  }
+  .tracker > div {
+    padding-block: 6px;
+  }
+  #steps li:before {
+    top: 24px;
+  }
+}
+@media (max-width: 1020px) {
+  kbd {
+    display: none;
+  }
+}
+@media (max-width: 550px) {
+  #inspector {
+    grid-column: 1/-1;
+    z-index: 1;
+  }
+  .answer {
+    padding: 14px 16px;
+    min-height: 105px;
+  }
+  #steps li {
+    gap: 8px;
+  }
+  .answer > .row {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .answer-tools .quiet {
+    font-size: 13px;
+    padding: 4px;
+  }
+  #steps li .inspect {
+    padding: 6px 8px;
+  }
+  .tracker nav {
+    gap: 14px;
+  }
+  .tracker nav button {
+    font-size: 14px;
+  }
+  #decisions {
     flex-wrap: wrap;
   }
-  #modelChoice select {
-    max-width: 100%;
+  .samples {
+    gap: 5px;
   }
-  #modelChoice label {
+}
+@media (max-width: 365px) {
+  #system,
+  #settings span {
+    display: none;
+  }
+  .bar .quiet {
+    font-size: 12px;
+  }
+  #pick small {
+    display: none;
+  }
+  .editor {
+    padding: 12px;
+  }
+  #steps li .inspect {
+    font-size: 12px;
+  }
+  .prefs {
+    flex-wrap: wrap;
+  }
+}
+
+.left > .row {
+  gap: 8px;
+}
+.left > .row h1,
+#clear {
+  white-space: nowrap;
+}
+.prefs {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.prefs select {
+  margin-right: auto;
+}
+@media (min-width: 901px) and (max-width: 1175px), (max-width: 590px) {
+  .samples span {
+    display: none;
+  }
+  .samples button {
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+  .samples {
+    gap: 5px;
+  }
+  .left > .row {
+    gap: 6px;
+  }
+  #clear {
+    padding-inline: 2px;
     font-size: 13px;
   }
+}
+@media (min-width: 901px) and (max-width: 975px) {
+  .left > .row h1 {
+    font-size: 20px;
+  }
+  .samples button {
+    padding-inline: 6px;
+  }
+}
+@media (max-width: 900px) {
+  .left > .row {
+    flex-wrap: wrap;
+  }
+  .editor {
+    padding: 14px;
+  }
+  .workbench main {
+    margin-top: 12px;
+  }
+  .workbench .tracker {
+    margin-top: 12px;
+  }
+  .workbench .answer {
+    margin-top: 0;
+  }
+  .prefs {
+    padding-top: 10px;
+    margin-top: 6px;
+  }
+  #upload {
+    padding: 11px 12px;
+    margin-bottom: 9px;
+  }
+  .actions {
+    margin-top: 12px;
+  }
+  #question {
+    margin: 5px 0 10px;
+  }
+  #shared {
+    margin-bottom: 8px;
+  }
+}
+@media (max-width: 540px) {
+  .samples {
+    order: 3;
+    width: 100%;
+  }
+  .samples span {
+    display: inline;
+    font-size: 12px;
+  }
+  .prefs {
+    gap: 5px;
+    justify-content: space-between;
+  }
+  .prefs select {
+    font-size: 13px;
+    padding-inline: 5px;
+  }
+  .check {
+    font-size: 13px;
+    gap: 2px;
+  }
+  .check input {
+    margin-inline: 2px;
+  }
+  #question,
+  #shared {
+    padding: 10px;
+    line-height: 1.6;
+  }
+}
+@media (max-width: 385px) {
+  .samples span {
+    display: none;
+  }
+  .prefs select {
+    margin-right: 0;
+  }
+  .prefs label {
+    font-size: 12px;
+  }
+}
+
+.workbench.settings-open {
+  overflow: hidden;
+}
+.settings-frame {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: 20;
+  background: #f4f7f8;
+}
+
+#proof:empty {
+  display: none;
+}
+.answer:has(#proof:empty):has(#verdict[hidden]) {
+  min-height: 0;
+  padding-block: 10px;
+}
+#steps #decisions:has(#advance:disabled):has(#auto[hidden]) {
+  position: static;
 }

@@ -7,35 +7,13 @@ from dataclasses import replace
 
 import local_runtime as rt
 import providers
+import model_settings
 
 NAMES = {"codex": "Codex CLI", "antigravity": "Agy CLI", "deepseek": "DeepSeek", "local": "Qwen3-4B"}
 
 
 def capabilities():
-    """Only the model names and readiness flags are sent to the UI. No login probes."""
-    providers.load_settings()
-    conf = providers.current()
-    ready = {
-        "codex": bool(providers.codex_client.available()),
-        "antigravity": bool(providers.antigravity_client.available()),
-        "deepseek": conf.has_deepseek,
-        "local": True,
-    }
-    preferred = providers.read_pref().get("cli_provider")
-    if preferred == "none":
-        preferred = "deepseek" if ready["deepseek"] else "local"
-    if preferred not in NAMES:
-        preferred = "antigravity"
-    return dict(
-        preferred=preferred,
-        ready=ready,
-        models={
-            "codex": conf.codex_model,
-            "antigravity": conf.agy_model,
-            "deepseek": conf.model,
-            "local": "Qwen3-4B",
-        },
-    )
+    return model_settings.capabilities()
 
 
 class BadReply(Exception):
@@ -56,10 +34,9 @@ class Chain:
         self.history = []
         if first == "local":
             return
-        providers.load_settings()
         cli = first if first in ("codex", "antigravity") else "none"
         self.conf = replace(
-            providers.current(),
+            model_settings.current(),
             cli_provider=cli,
             codex_enabled=cli == "codex",
             agy_enabled=cli == "antigravity",

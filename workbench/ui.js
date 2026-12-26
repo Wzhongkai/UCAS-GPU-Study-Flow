@@ -6,9 +6,9 @@ const steps = [
   ['预处理数据', '识别题型，拆分题干、选项和公共材料'],
   ['格式化题目', '统一术语与表达，保护代码和否定条件'],
   ['提取关键信息', '核对原始数字、单位和作用范围'],
-  ['检索知识库', '查找课程依据与可用方法'],
-  ['确定解法和参数', '检查工具条件与参数来源'],
-  ['按题型求解', '程序验算或模型推理'],
+  ['整理知识依据', '核对本题适用的定义、公式和约定'],
+  ['确定解法和参数', '检查适用条件与参数来源'],
+  ['按题型求解', '计算数值或给出解答'],
   ['核验结果', '核对单位、精度和原选项'],
   ['输出答案', '展示结论与依据'],
 ];
@@ -75,7 +75,8 @@ function pane(id) {
 }
 document.querySelectorAll('nav button').forEach((b) => (b.onclick = () => pane(b.dataset.view)));
 function tracker() {
-  const list = document.querySelector('ol');
+  $('steps').append($('inspector'));
+  const list = document.querySelector('#steps ol');
   list.replaceChildren();
   steps.forEach(([title, detail], i) => {
     const li = el('li', ''),
@@ -109,8 +110,8 @@ function counts() {
 q.oninput = sh.oninput = $('mode').onchange = $('defaults').onchange = counts;
 function controls() {
   $('review').disabled = !!active;
-  $('pause').disabled = !active || paused || following || busyEdit;
-  $('pause').textContent = paused ? '已暂停' : '暂停';
+  $('pause').disabled = !active || following || busyEdit;
+  $('pause').textContent = paused ? '继续' : '暂停';
   $('advance').disabled = $('auto').disabled = busyEdit || Boolean(active && !paused);
   $('auto').hidden = !active;
   if (!$('inspector').hidden && !busyEdit) {
@@ -127,13 +128,12 @@ function controls() {
         : '应用修改';
   }
 
-  const busy = !!active || ocrBusy;
+  const busy = !!active || ocrBusy || busyEdit;
   for (const id of [
     'solve',
     'clear',
     'pick',
     'mode',
-    'provider',
     'defaults',
     'ocr',
     'again',
@@ -145,7 +145,6 @@ function controls() {
     'explain',
   ])
     $(id).disabled = busy;
-  $('provider').disabled = busy || $('mode').value === 'rules';
   $('stop').disabled = !active;
   q.readOnly = sh.readOnly = busy;
 }
@@ -157,13 +156,13 @@ function remove() {
   $('pic').value = '';
 }
 function reset() {
-  $('routeLog').hidden = true;
-  $('routeLog').replaceChildren();
   snapshots = {};
   selected = current = pending = 0;
   paused = false;
   edits = {};
   $('inspector').hidden = true;
+  $('answer').scrollTop = 0;
+  $('steps').scrollTop = 0;
   showError('');
   previous = null;
   txt = '';
@@ -175,7 +174,7 @@ function reset() {
   $('extra').textContent = '';
   $('expand').hidden = $('verdict').hidden = $('copy').hidden = $('more').hidden = true;
   $('facts').textContent = '处理后可查看题目解析结果。';
-  $('sources').textContent = '暂无检索依据。';
+  $('sources').textContent = '暂无知识依据。';
 }
 for (const [name, example] of Object.entries(examples))
   $(name).onclick = () => {
@@ -204,14 +203,7 @@ function addFact(title, text) {
 }
 let refIds = new Set();
 function routeEvent(e, explain) {
-  if (e.event === 'provider') {
-    const text = '第 ' + e.step + ' 步 · ' + e.name + ' ' + e.detail;
-    $('routeLog').hidden = false;
-    $('routeLog').append(el('div', text));
-    $('routeLog').scrollTop = $('routeLog').scrollHeight;
-    $('status').textContent = text;
-    return true;
-  }
+  if (e.event === 'provider') return true;
   if (e.event === 'replace') {
     if (explain) {
       $('extra').textContent = e.text;
@@ -234,7 +226,10 @@ function event(e) {
     if (e.step === 6 && txt && (!snapshots[6] || 'draft' in snapshots[6].fields)) {
       saveStep({ step: 6, fields: { draft: txt }, note: '模型已暂停。可直接继续，或编辑文字后接着生成。' });
     }
-    $('status').textContent = '已暂停 · 可校对后继续';
+    $('status').textContent = e.step
+      ? '已暂停 · 第 ' + e.step + ' 步 · ' + steps[e.step - 1][0]
+      : '已暂停 · 可校对后继续';
+    modelPolicy.channel?.postMessage('activity');
     const n = pending || Math.max(0, ...Object.keys(snapshots).map(Number));
     pending = 0;
     inspect(n, true);
@@ -263,13 +258,9 @@ function event(e) {
   } else if (e.event === 'semantic') {
     addFact(
       '结构化提取',
-      e.model
-        ? e.name +
-            '\n' +
-            Object.entries(e.fields)
-              .map(([k, v]) => k + '　' + v)
-              .join('\n')
-        : '程序规则',
+      Object.entries(e.fields || {})
+        .map(([k, v]) => k + '　' + v)
+        .join('\n'),
     );
   } else if (e.event === 'sources') {
     if (!refIds.size && e.items.length) $('sources').replaceChildren();
@@ -277,13 +268,15 @@ function event(e) {
       if (refIds.has(r.id)) continue;
       refIds.add(r.id);
       const d = el('details', '');
-      d.append(el('summary', r.title || r.id), el('small', r.id + '\n'), document.createTextNode(r.body));
+      d.append(el('summary', r.title || '本题知识依据'));
+      if (r.id) d.append(el('small', r.id + '\n'));
+      d.append(document.createTextNode(r.body));
       $('sources').append(d);
     }
   } else if (e.event === 'stage') {
     current = e.step;
-    stage(e.step, e.detail);
-    $('status').textContent = e.detail;
+    stage(e.step, steps[e.step - 1][1]);
+    $('status').textContent = '处理中 · ' + steps[e.step - 1][0];
   } else if (e.event === 'delta') {
     txt += e.text;
     $('proof').append(document.createTextNode(e.text));
@@ -299,15 +292,17 @@ function event(e) {
     throw new Error(e.error);
   } else if (e.event === 'result') {
     const r = e;
-    $('expand').hidden = !(r.status === 'done' && /验算|方法卡/.test(r.route) && previous.mode !== 'rules');
+    $('expand').hidden = !(r.status === 'done' && previous.mode !== 'rules');
     let label = { limit: '已截断 · 上下文已满', interrupted: '回答中断', review: '待核对', done: '完成' }[
       r.status
     ];
-    finish(label + ' · ' + r.route, r.status !== 'done');
+    finish(r.route === '人工修订' ? label + ' · 人工修订' : label, r.status !== 'done');
     const head = [r.pick ? '选 ' + r.pick : '', r.value].filter(Boolean).join('　');
     $('verdict').hidden = !head;
     $('verdict').textContent = head;
     $('proof').textContent = r.proof;
+    $('extra').textContent = '';
+    $('answer').scrollTop = 0;
     txt = r.proof;
     $('copy').hidden = false;
     $('more').hidden = !['limit', 'interrupted'].includes(r.status) || !txt;
@@ -317,13 +312,17 @@ const input = () => ({
   q: q.value,
   shared: sh.value,
   mode: $('mode').value,
-  provider: $('mode').value === 'rules' ? 'local' : $('provider').value,
   defaults: $('defaults').checked,
 });
 async function run(resume = false, explain = false, settings = {}) {
   if (active || ocrBusy) return;
   if (!q.value.trim()) {
     showError('先输入一道题，或点击上面的示例。');
+    return;
+  }
+  if (!info && $('mode').value !== 'rules') {
+    showError('还没有读到模型设置。请检查服务，或先用仅规则验算。');
+    refreshInfo();
     return;
   }
   const prefix = resume ? txt : '';
@@ -357,6 +356,8 @@ async function run(resume = false, explain = false, settings = {}) {
     const response = await post('/solve', {
       ...(explain ? previous : payload),
       id: active,
+      provider: previous.mode === 'rules' ? 'local' : info.preferred,
+      useSettings: true,
       continue: prefix,
       explain: locked,
     });
@@ -375,16 +376,18 @@ async function run(resume = false, explain = false, settings = {}) {
         if (routeEvent(e, explain)) continue;
         if (!explain) event(e);
         else if (e.event === 'delta') $('extra').append(document.createTextNode(e.text));
-        else if (e.event === 'result')
-          $('status').textContent = e.status === 'done' ? '已验算 · ' + e.route : '已验算 · 解释未完成';
-        else if (e.event === 'cancelled') $('status').textContent = '已验算 · 解释已停止';
+        else if (e.event === 'result') {
+          if (e.proof) $('extra').textContent = e.proof;
+          $('status').textContent = e.status === 'done' ? '已补充解释' : '解释未完成';
+        } else if (e.event === 'cancelled') $('status').textContent = '解释已停止';
         else if (e.event === 'error') throw new Error(e.error);
-        else if (e.event === 'stage') $('status').textContent = e.detail;
+        else if (e.event === 'stage') $('status').textContent = '正在补充解释';
         if (['result', 'cancelled'].includes(e.event)) done = true;
       }
     }
     if (!done) throw new Error('与本地服务连接中断。');
   } catch (err) {
+    pendingRefresh = true;
     showError(err.message);
     finish('未完成', true);
     if (txt && !explain) $('more').hidden = false;
@@ -394,6 +397,8 @@ async function run(resume = false, explain = false, settings = {}) {
     clearInterval(timer);
     tick();
     controls();
+    modelPolicy.channel?.postMessage('activity');
+    if (pendingRefresh) refreshInfo();
     if (pending) {
       const n = pending;
       pending = 0;
@@ -498,71 +503,114 @@ $('quit').onclick = async () => {
   if (!confirm('仅退出本页的解题服务？原版知识库不受影响。')) return;
   try {
     await post('/exit', {});
+    stopped = true;
     $('system').textContent = '已退出';
     document.querySelector('main').replaceChildren(el('h1', '服务已退出，可以关闭本页。'));
   } catch (e) {
     showError(e.message);
   }
 };
-const labels = { codex: 'Codex CLI', antigravity: 'Agy CLI', deepseek: 'DeepSeek', local: 'Qwen3-4B' };
-let info = null;
+let info = null,
+  stopped = false,
+  pendingRefresh = false,
+  refreshId = 0;
+
 function displayPolicy() {
-  if (!info) return;
-  const policy = $('provider').value;
-  const rules = $('mode').value === 'rules';
-  $('provider').disabled = rules || !!active || ocrBusy;
-  const order =
-    policy === 'local'
-      ? ['local']
-      : policy === 'deepseek'
-        ? ['deepseek', 'local']
-        : [policy, 'deepseek', 'local'];
-  const route = order.filter((x) => info.ready[x]);
-  const names = route.map(
-    (x) => labels[x] + (x !== 'local' && info.models[x] ? ' (' + info.models[x] + ')' : ''),
-  );
-  $('modelHint').textContent = rules
-    ? '仅用程序验算，不调用模型。'
-    : '可用顺序　' +
-      names.join(' → ') +
-      (route.length > 1
-        ? '。外部模型会接收本次题目和相关资料，可能计费。'
-        : policy === 'local'
-          ? '。本题全程本机处理。'
-          : '。未配置的服务自动跳过，可用 python run.py ai 配置。');
-  $('system').textContent = rules
-    ? '仅规则'
-    : labels[route[0]] + (route.length > 1 ? ' → 4B' : ' · ' + info.backend);
+  $('system').textContent = info ? '服务已连接' : '未连接';
+  $('privacy').textContent = 'OCR 在本机完成。请在模型设置中确认数据发送范围和费用。';
 }
-$('mode').onchange = $('provider').onchange = () => {
+async function refreshInfo() {
+  if (stopped) return;
+  if (active) {
+    pendingRefresh = true;
+    return;
+  }
+  pendingRefresh = false;
+  const id = ++refreshId;
+  try {
+    const res = await fetch('/info', { cache: 'no-store' });
+    if (!res.ok) throw Error();
+    const r = await res.json();
+    if (id !== refreshId || stopped) return;
+    if (active) {
+      pendingRefresh = true;
+      return;
+    }
+    info = r.providers;
+    displayPolicy();
+    $('foot').textContent = '课程资源　' + r.records + ' 条记录 · ' + r.methods + ' 张方法卡';
+  } catch {
+    if (id === refreshId && !stopped) {
+      if (active) {
+        pendingRefresh = true;
+        return;
+      }
+      info = null;
+      $('system').textContent = '连接失败';
+    }
+  }
+}
+$('mode').onchange = () => {
   displayPolicy();
   counts();
 };
+window.addEventListener('focus', refreshInfo);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) refreshInfo();
+});
+if (modelPolicy.channel)
+  modelPolicy.channel.onmessage = (e) => {
+    if (e.data === 'changed') refreshInfo();
+  };
+// A normal link works on its own. In the workspace keep the live stream and
+// unsaved edits in memory while navigating to the independent settings page.
+const homeTitle = document.title;
+let settingsFrame = null;
+function syncPage() {
+  const opening = location.pathname === '/settings';
+  if (opening === !!settingsFrame) return;
+  document.body.classList.toggle('settings-open', opening);
+  for (const node of document.querySelectorAll('body > header,body > main,body > footer'))
+    node.inert = opening;
+  document.title = opening ? '模型设置 · GPU Flow' : homeTitle;
+  if (opening) {
+    settingsFrame = document.createElement('iframe');
+    settingsFrame.title = '模型设置';
+    settingsFrame.className = 'settings-frame';
+    settingsFrame.src = '/settings';
+    document.body.append(settingsFrame);
+  } else {
+    settingsFrame.remove();
+    settingsFrame = null;
+    $('settings').focus({ preventScroll: true });
+    refreshInfo();
+  }
+}
+$('settings').onclick = (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.button !== 0 || stopped) return;
+  e.preventDefault();
+  history.pushState({ settings: true }, '', '/settings');
+  syncPage();
+};
+window.addEventListener('popstate', syncPage);
+window.addEventListener('message', (e) => {
+  if (
+    e.origin === location.origin &&
+    settingsFrame &&
+    e.source === settingsFrame.contentWindow &&
+    e.data === 'gpu-flow:back'
+  )
+    history.back();
+});
 tracker();
-fetch('/info')
-  .then((r) => r.json())
-  .then((r) => {
-    info = { ...r.providers, backend: r.backend.toUpperCase() };
-    if (!active && !previous) $('provider').value = info.preferred || 'antigravity';
-    displayPolicy();
-    $('foot').textContent =
-      '原版 RAG　' +
-      r.records +
-      ' 条记录 · ' +
-      r.methods +
-      ' 张方法卡 · ' +
-      (r.dense ? '混合检索' : '词法检索') +
-      ' · ' +
-      r.weights;
-  })
-  .catch(() => ($('system').textContent = '连接失败'));
+refreshInfo();
 
 const names = {
   draft: '已生成部分（修改后由模型接续）',
   q: '题干与选项',
   shared: '公共材料与代码',
   stem: '题干与参数（保留原选项）',
-  keywords: '附加检索词',
+  keywords: '补充关键词',
   notes: '参考资料',
   route: '解题方式',
   value: '计算值（保留单位）',
@@ -572,9 +620,11 @@ const names = {
 function saveStep(e) {
   snapshots[e.step] = e;
   const item = document.querySelectorAll('#steps li')[e.step - 1];
-  if (!item.querySelector('button')) {
+  if (!item.querySelector('.inspect')) {
     const b = el('button', '查看 / 改');
     b.className = 'inspect';
+    b.setAttribute('aria-controls', 'inspector');
+    b.setAttribute('aria-expanded', 'false');
     b.setAttribute('aria-label', '查看或修改第 ' + e.step + ' 步');
     b.onclick = () => inspect(e.step);
     item.append(b);
@@ -587,7 +637,16 @@ async function control(action) {
   if (!reply.active && id === active && action !== 'pause') throw Error('任务已经结束，请从流程中查看结果。');
 }
 $('pause').onclick = async () => {
-  if (!active || paused || following) return;
+  if (!active || following || busyEdit) return;
+  if (paused) {
+    if (!$('inspector').hidden) return applyStep(false);
+    try {
+      await control('next');
+    } catch (err) {
+      showError(err.message);
+    }
+    return;
+  }
   $('pause').disabled = true;
   $('status').textContent = '等待当前操作暂停…';
   try {
@@ -597,11 +656,22 @@ $('pause').onclick = async () => {
     controls();
   }
 };
+function showSelected(n) {
+  document.querySelectorAll('#steps li').forEach((li, i) => {
+    const open = i + 1 === n;
+    li.classList.toggle('selected', open);
+    const btn = li.querySelector('.inspect');
+    if (!btn) return;
+    btn.textContent = open ? '收起' : '查看 / 改';
+    btn.setAttribute('aria-expanded', String(open));
+    btn.setAttribute('aria-label', (open ? '收起第 ' : '查看或修改第 ') + (i + 1) + ' 步');
+  });
+}
 function hideInspector() {
   $('inspector').hidden = true;
   selected = 0;
   edits = {};
-  document.querySelectorAll('#steps li').forEach((li) => li.classList.remove('selected'));
+  showSelected(0);
 }
 function changed() {
   if (!selected) return {};
@@ -625,6 +695,10 @@ $('dismiss').onclick = () => {
 function inspect(n, force = false) {
   if ((busyEdit && !force) || following) return;
   if (!force && !mayLeave()) return;
+  if (!force && n === selected && !$('inspector').hidden) {
+    hideInspector();
+    return;
+  }
   if (active && !paused) {
     pending = n;
     $('pause').click();
@@ -634,16 +708,19 @@ function inspect(n, force = false) {
   selected = n;
   edits = {};
   pane('steps');
-  $('steps').scrollTop = 0;
+  const row = document.querySelectorAll('#steps li')[Math.max(n - 1, 0)];
+  row.append($('inspector'));
+  showSelected(n || 1);
   $('inspector').hidden = false;
   $('fields').replaceChildren();
   $('editError').hidden = true;
-  $('dismiss').textContent = paused ? '回到暂停处' : '收起';
-  $('stepName').textContent = n ? String(n).padStart(2, '0') + '　' + steps[n - 1][0] : '准备中';
+  $('dismiss').hidden = !paused || n === Math.max(0, ...Object.keys(snapshots).map(Number));
+  $('dismiss').textContent = '回到暂停处';
+  $('stepName').textContent = n ? '本步结果' : '准备中';
   $('stepNote').textContent = snap ? snap.note : '还没有已完成的步骤，可以继续或停止。';
   const disabled = !!active && !paused;
   for (const [key, value] of Object.entries(snap?.fields || {})) {
-    const lab = el('label', names[key]);
+    const lab = el('label', key === 'stem' && !parsedOptions.length ? '题干与参数' : names[key]);
     let box;
     if (key === 'route') {
       box = el('select', '');
@@ -669,11 +746,12 @@ function inspect(n, force = false) {
   }
   $('tip').textContent =
     n < 6
-      ? '修改后重算下游步骤。未修改时可直接继续。'
+      ? paused
+        ? '修改后会重新计算后续步骤，保留原文可直接继续。'
+        : '修改后可重新计算后续步骤。'
       : n === 6
         ? '修改数值会重新匹配原选项。手工修订会单独标注。'
         : '修改字母或解答会标注为人工修订。';
-  document.querySelectorAll('#steps li').forEach((li, i) => li.classList.toggle('selected', i === n - 1));
   controls();
   if (paused) $('advance').textContent = n === 7 ? '确认输出' : '下一步';
   const update = () => {
@@ -693,13 +771,29 @@ function inspect(n, force = false) {
   for (const editor of Object.values(edits)) editor.oninput = update;
   update();
   if (edits.draft) $('tip').textContent = '直接继续会恢复原任务。编辑文字后会从修改处重新续写。';
-  $('inspector').scrollIntoView({ block: 'nearest' });
+  const region = $('steps');
+  if (region.scrollHeight > region.clientHeight) {
+    const r = row.getBoundingClientRect(),
+      box = region.getBoundingClientRect();
+    // Keep the step in context. Only scroll as far as needed to read the editor.
+    const top = region.scrollTop + r.top - box.top;
+    const keepPrevious = (row.previousElementSibling?.offsetHeight || 0) + 5;
+    const fullView = Math.max(0, top + r.height + 6 - region.clientHeight);
+    if (fullView === 0) region.scrollTop = 0;
+    else if (r.top < box.top || r.bottom > box.bottom - 6) {
+      region.scrollTop = Math.min(fullView, Math.max(0, top - keepPrevious));
+    }
+  } else {
+    row.scrollIntoView({ block: 'nearest' });
+  }
 }
 async function stopAndWait() {
   const id = active;
   if (!id) return;
   await post('/cancel', { id });
   while (id === active) await new Promise((resolve) => setTimeout(resolve, 40));
+  // Settings may have changed while this review was paused.
+  if (!stopped) await refreshInfo();
 }
 async function applyStep(all) {
   if (busyEdit) return;
@@ -758,17 +852,24 @@ async function applyStep(all) {
     if (n === 1 && 'shared' in changes && !('q' in changes)) nextQ = snap.fields.q;
     if (n === 5 && 'shared' in changes && !('stem' in changes)) nextQ = snapshots[1].fields.q;
     if (!nextQ.trim() || nextQ.length + nextShared.length > 24000) throw Error('请检查题面与公共材料长度。');
-    if ((changes.keywords || '').length > 300) throw Error('附加检索词最多 300 字。');
+    if ((changes.keywords || '').length > 300) throw Error('补充关键词最多 300 字。');
     const settings = { review: !all, after: n };
     if (n >= 2) settings.keywords = changes.keywords ?? payload.keywords ?? '';
+    if (n === 4 && payload.route === 'notes' && payload.notes) {
+      settings.notes = payload.notes;
+      settings.route = 'notes';
+    }
     if (n === 4 && 'notes' in changes) {
+      if (!changes.notes.trim()) throw Error('请填写知识依据，或保留原文。');
       settings.notes = changes.notes;
       settings.route = 'notes';
     }
     if (n === 5) {
       settings.route = changes.route ?? payload.route ?? 'auto';
-      if (payload.notes != null && !('shared' in changes) && !('stem' in changes))
-        settings.notes = payload.notes;
+      if (settings.route === 'notes') {
+        settings.notes = payload.notes ?? snapshots[4]?.fields.notes ?? '';
+        if (!settings.notes.trim()) throw Error('请先在第 4 步填写知识依据。');
+      }
     }
     await stopAndWait();
     q.value = nextQ;

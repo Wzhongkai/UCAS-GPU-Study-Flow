@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>模型设置 · GPU Flow</title>
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/settings.css" />
+    <script src="/policy.js" defer></script>
+    <script src="/settings.js" defer></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <div class="brand">
+          <svg width="35" height="35" viewBox="0 0 36 36" aria-hidden="true">
+            <rect width="36" height="36" rx="10" fill="#007d70" />
+            <path
+              d="M10 13h16M10 18h16M10 23h16M13 10v16M18 10v16M23 10v16"
+              stroke="#c1f8eb"
+              stroke-width="2.3"
+              stroke-linecap="round"
+            />
+            <rect width="5" height="5" fill="white" x="15.5" y="15.5" rx="1" />
+          </svg>
+          GPU Flow <span>解题工作台</span>
+        </div>
+        <a id="back" class="settings-link" href="/"
+          ><svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M19 12H5m6-6-6 6 6 6" /></svg
+          >返回工作台</a
+        >
+      </div>
+    </header>
+    <main>
+      <div class="intro">
+        <h1>模型设置</h1>
+        <p>保存后从下一次请求生效。正在解答或暂停的题目会保留原设置。</p>
+      </div>
+      <div id="loading" role="status">正在读取本机配置…</div>
+      <div class="layout" id="layout" hidden>
+        <div class="forms">
+          <form class="card panel" id="priorityForm">
+            <fieldset>
+              <legend>模型优先级</legend>
+              <div class="options">
+                <label class="option"
+                  ><input type="radio" name="provider" value="antigravity" checked /><span
+                    ><strong>Agy CLI</strong><small>Antigravity · 默认首选</small></span
+                  ></label
+                >
+                <label class="option"
+                  ><input type="radio" name="provider" value="codex" /><span
+                    ><strong>Codex CLI</strong><small>使用本机 Codex 登录</small></span
+                  ></label
+                >
+                <label class="option"
+                  ><input type="radio" name="provider" value="deepseek" /><span
+                    ><strong>DeepSeek</strong><small>直接使用 API，跳过 CLI</small></span
+                  ></label
+                >
+                <label class="option"
+                  ><input type="radio" name="provider" value="local" /><span
+                    ><strong>仅本地 Qwen3-4B</strong><small>不调用外部模型</small></span
+                  ></label
+                >
+              </div>
+              <p id="previewRoute"></p>
+              <div id="cliFields">
+                <div class="cols">
+                  <label
+                    ><span id="modelLabel">模型名称</span
+                    ><input
+                      type="text"
+                      id="cliModel"
+                      autocomplete="off"
+                      spellcheck="false"
+                      maxlength="128"
+                      placeholder="留空跟随 CLI 默认模型"
+                      list="cliModels"
+                  /></label>
+                  <datalist id="cliModels"></datalist>
+                  <label
+                    >推理强度<select id="effort">
+                      <option value="">跟随默认</option>
+                      <option value="low">低</option>
+                      <option value="medium">中</option>
+                      <option value="high">高</option>
+                      <option value="xhigh">极高</option>
+                      <option id="maxEffort" value="max">最高</option>
+                    </select></label
+                  >
+                </div>
+                <div class="actions secondary">
+                  <button type="button" id="listCli">获取模型列表</button
+                  ><button type="button" id="testCli" title="发送一条仅要求回复 OK 的测试请求，可能产生费用">
+                    测试连接
+                  </button>
+                </div>
+              </div>
+              <p class="message" id="routeMsg" role="status" hidden></p>
+              <div class="actions save">
+                <small id="routeNotice"></small
+                ><button type="submit" class="primary" id="saveRoute">保存设置</button>
+              </div>
+            </fieldset>
+          </form>
+          <details class="card panel" id="cloud">
+            <summary>DeepSeek 配置<span class="tag" id="cloudStatus"></span></summary>
+            <form id="cloudForm">
+              <fieldset>
+                <p>CLI 不可用时可用 DeepSeek 接替。仅本地模式下不会使用密钥。</p>
+                <div class="cols cloud-inputs">
+                  <label
+                    >模型名称<input
+                      type="text"
+                      id="dsModel"
+                      maxlength="96"
+                      list="dsModels"
+                      autocomplete="off"
+                      spellcheck="false"
+                      required
+                  /></label>
+                  <datalist id="dsModels"></datalist>
+                  <label
+                    >API Key<input
+                      type="password"
+                      id="key"
+                      maxlength="1024"
+                      autocomplete="off"
+                      spellcheck="false"
+                      placeholder="输入个人密钥"
+                  /></label>
+                </div>
+                <label class="check"
+                  ><input type="checkbox" id="remember" />在本机记住密钥，下次启动时自动启用</label
+                >
+                <label class="check"
+                  ><input type="checkbox" id="consent" />我同意向 api.deepseek.com
+                  发送解题所需的题目和资料，可能产生费用。</label
+                >
+                <p class="message" id="cloudMsg" role="status" hidden></p>
+                <div class="actions">
+                  <button type="submit" class="primary" id="enable">应用 DeepSeek</button
+                  ><button type="button" id="listDs">获取模型列表</button
+                  ><button type="button" id="disable" hidden>停用</button
+                  ><button type="button" id="forget" hidden>清除密钥</button>
+                </div>
+              </fieldset>
+            </form>
+          </details>
+        </div>
+        <aside>
+          <section class="card sequence">
+            <h2>当前调用顺序</h2>
+            <div id="routeList"></div>
+            <div id="available" aria-live="polite"></div>
+            <div id="activity" hidden></div>
+          </section>
+          <section class="card panel local">
+            <div class="row">
+              <h2>本地模型</h2>
+              <span class="tag" id="localState"></span>
+            </div>
+            <strong>Qwen3-4B</strong>
+            <p id="runtime"></p>
+            <button type="button" id="unload" disabled>释放模型内存</button>
+            <p class="message" id="localMsg" role="status" hidden></p>
+          </section>
+          <p class="note">
+            “已检测”表示找到了
+            CLI。登录状态和服务可用性可通过“测试连接”检查。测试仅发送一条简短请求，可能产生费用。
+          </p>
+        </aside>
+      </div>
+    </main>
+  </body>
+</html>

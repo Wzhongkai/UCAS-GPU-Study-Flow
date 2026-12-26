@@ -13,16 +13,23 @@ from urllib.parse import urlparse
 
 import flow
 import routing
+import model_settings
 import local_runtime as rt
 
 ROOT = Path(__file__).resolve().parent
 gate = threading.Lock()
 active = {}
+last_activity = None
 guard = threading.Lock()
 ocr_lock = threading.Lock()
 files = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/policy.js": ("policy.js", "text/javascript; charset=utf-8"),
+    "/settings": ("settings.html", "text/html; charset=utf-8"),
+    "/settings.html": ("settings.html", "text/html; charset=utf-8"),
+    "/settings.js": ("settings.js", "text/javascript; charset=utf-8"),
+    "/settings.css": ("settings.css", "text/css; charset=utf-8"),
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
 }
 
@@ -36,9 +43,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", mime)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        # Only the same-origin workbench may display the standalone settings page.
+        parent = "'self'" if urlparse(self.path).path in ("/settings", "/settings.html") else "'none'"
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; object-src 'none'",
+            f"default-src 'self'; img-src 'self' blob:; base-uri 'none'; frame-ancestors {parent}; object-src 'none'",
         )
         if size is not None:
             self.send_header("Content-Length", str(size))
@@ -62,9 +71,18 @@ class Handler(BaseHTTPRequestHandler):
         if not self.ok():
             return self.reply({}, 403)
         path = urlparse(self.path).path
+        if path == "/api/settings":
+            return self.reply(routing.capabilities())
         if path == "/info":
             info = {k: v for k, v in rt.info.items() if k != "runtime"}
             info["providers"] = routing.capabilities()
+            with guard:
+                info["activity"] = last_activity
+            info["loaded"] = bool(rt.engine.proc and rt.engine.proc.poll() is None)
+            info["localInstalled"] = (
+                rt.engine.weights.is_file()
+                and rt.engine.weights.stat().st_size == rt.engine.models["4B"][1]
+            )
             return self.reply(info)
         if path in files:
             name, mime = files[path]
@@ -91,6 +109,29 @@ class Handler(BaseHTTPRequestHandler):
             d = json.loads(raw)
             if not isinstance(d, dict):
                 raise ValueError("无效输入")
+            if self.path.startswith("/api/"):
+                action = self.path[5:]
+                if action in ("settings", "deepseek", "forget"):
+                    return self.reply(model_settings.update(action, d))
+                if action not in (
+                    "models",
+                    "codex/models",
+                    "antigravity/models",
+                    "codex/test",
+                    "antigravity/test",
+                    "unload",
+                ):
+                    return self.reply({}, 404)
+                # The CLIs and the model slot each have a single active process.
+                if not gate.acquire(False):
+                    return self.reply({"error": "请先完成或停止当前解题，再测试连接或释放模型。"}, 409)
+                try:
+                    if action == "unload":
+                        rt.engine.close()
+                        return self.reply({"ok": True})
+                    return self.reply(model_settings.probe(action, d))
+                finally:
+                    gate.release()
             if self.path == "/review":
                 return self.reply(flow.revise(d))
             if self.path == "/exit":
@@ -116,6 +157,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply({"stopped": bool(job)})
             if self.path != "/solve":
                 return self.reply({}, 404)
+            if (
+                d.get("useSettings") is True
+                and d.get("mode") != "rules"
+                and d.get("route") != "tools"
+                and d.get("provider") != routing.capabilities()["preferred"]
+            ):
+                return self.reply({"error": "模型优先级刚刚变更，请确认当前设置后重新提交。"}, 409)
             if not gate.acquire(False):
                 return self.reply({"error": "单线程正在解答上一题，请稍候。"}, 409)
             try:
@@ -131,7 +179,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({"error": "本地服务执行失败，请检查依赖与模型配置。"}, 500)
 
     def handle_job(self, key, d):
+        # Only retain controlled status strings. Never keep prompts, answers or errors.
+        attempts = {}
+
+        def record(status):
+            global last_activity
+            lines = [f"{routing.NAMES[name]} · {detail}" for name, detail in attempts.items()]
+            if job.used_local_model:
+                lines.append("Qwen3-4B · 已调用")
+            elif status == "done" and not any(v == "已采用" for v in attempts.values()):
+                lines.append("本地程序 · 已处理")
+            if not lines:
+                lines.append("正在准备" if status == "running" else "未调用模型")
+            with guard:
+                last_activity = dict(status=status, lines=lines)
+
         def send(obj):
+            kind = obj["event"]
+            if kind == "provider" and obj["provider"] != "local":
+                attempts[obj["provider"]] = obj["detail"]
+                record("running")
+            elif kind in ("cancelled", "error", "result", "paused", "resumed", "stage"):
+                record(
+                    {"result": "done", "cancelled": "cancelled", "error": "error", "paused": "paused"}.get(
+                        kind, "running"
+                    )
+                )
             self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode())
             self.wfile.flush()
 
@@ -141,6 +214,7 @@ class Handler(BaseHTTPRequestHandler):
         with guard:
             active[key] = job
         try:
+            record("running")
             self.begin(200, "application/x-ndjson; charset=utf-8")
             result = flow.answer(d, job)
             job.emit("result", **result)
@@ -148,6 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             send({"event": "cancelled"})
         except (ConnectionError, BrokenPipeError):
             job.cancel()
+            record("cancelled")
         except Exception as e:
             if job.cancelled.is_set():
                 send({"event": "cancelled"})
