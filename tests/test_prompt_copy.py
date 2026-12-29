@@ -10,6 +10,14 @@ import search
 
 
 class PromptCopy(unittest.TestCase):
+    def test_standard_choice_prompt_has_no_character_cap(self):
+        for multi in (False, True):
+            with self.subTest(multi=multi):
+                spec = choice_output.Question("ABCD", multi, negative=False)
+                system, directive = choice_output.messages(spec, short=False)
+                self.assertNotRegex(system + directive, r"\d+\s*字")
+                self.assertIn("最终答案", system)
+
     def test_each_choice_and_trailing_instruction(self):
         q = "【单选】步长是多少？\nA. 64\nB. 128\nC. 256\nD. 512\n选出唯一正确项。"
         before = search.parse(q)
